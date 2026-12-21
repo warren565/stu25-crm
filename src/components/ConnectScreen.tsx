@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { cleanToken } from '../lib/baserow'
 
 type Props = {
   onConnect: (token: string) => void
@@ -22,7 +23,7 @@ export function ConnectScreen({ onConnect, onDemo, error }: Props) {
           className="mt-6 space-y-3"
           onSubmit={(event) => {
             event.preventDefault()
-            if (token.trim()) onConnect(token.trim())
+            if (cleanToken(token)) onConnect(cleanToken(token))
           }}
         >
           <label className="block text-sm font-medium text-zinc-300">

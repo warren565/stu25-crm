@@ -1,11 +1,12 @@
 import { AUTO_REFRESH_KEY, HIDE_TEST_KEY, TOKEN_KEY } from '../types'
+import { cleanToken } from './baserow'
 
 export function readToken(): string {
-  return localStorage.getItem(TOKEN_KEY)?.trim() ?? ''
+  return cleanToken(localStorage.getItem(TOKEN_KEY) ?? '')
 }
 
 export function saveToken(token: string): void {
-  localStorage.setItem(TOKEN_KEY, token.trim())
+  localStorage.setItem(TOKEN_KEY, cleanToken(token))
 }
 
 export function clearToken(): void {
@@ -18,7 +19,7 @@ export function consumeHashToken(): string | null {
   const params = new URLSearchParams(hash)
   const raw = params.get('token')
   if (!raw) return null
-  const token = raw.trim()
+  const token = cleanToken(raw)
   if (!token) return null
   saveToken(token)
   const clean = `${window.location.pathname}${window.location.search}`

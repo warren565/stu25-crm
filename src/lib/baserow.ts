@@ -1,21 +1,98 @@
 import { TABLES, type BaserowRow, type CrmData } from '../types'
 
+const BASEROW_ORIGIN = 'https://api.baserow.io'
+const MAX_ATTEMPTS = 5
+
 type BaserowPage = {
   count?: number
   next?: string | null
   results?: BaserowRow[]
 }
 
-function resolveNext(next: string | null | undefined): string | null {
+/**
+ * Clean up a token pasted from a phone clipboard: whitespace/newlines,
+ * zero-width characters, smart or straight quotes, and a leading "Token ".
+ */
+export function cleanToken(raw: string): string {
+  let token = (raw ?? '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim()
+  token = token.replace(/^["'\u2018\u2019\u201C\u201D\u201E\u00AB\u00BB\u0060]+|["'\u2018\u2019\u201C\u201D\u201E\u00AB\u00BB\u0060]+$/g, '')
+  token = token.replace(/^Token\s+/i, '')
+  return token.replace(/\s+/g, '')
+}
+
+/**
+ * Baserow returns pagination "next" links as http://api.baserow.io/...
+ * On an HTTPS page (GitHub Pages) the browser blocks that http:// fetch as
+ * mixed content, which Safari reports as "TypeError: Load failed".
+ * Always force https.
+ */
+export function resolveNext(next: string | null | undefined): string | null {
   if (!next) return null
-  if (next.startsWith('http://') || next.startsWith('https://')) return next
-  return new URL(next, 'https://api.baserow.io').toString()
+  let url: URL
+  try {
+    url = new URL(next, BASEROW_ORIGIN)
+  } catch {
+    return null
+  }
+  if (url.protocol === 'http:') url.protocol = 'https:'
+  return url.toString()
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function fetchPage(url: string, token: string, tableId: number): Promise<BaserowPage> {
+  let lastError = ''
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    let response: Response
+    try {
+      response = await fetch(url, {
+        headers: { Authorization: 'Token ' + token },
+        cache: 'no-store',
+      })
+    } catch {
+      lastError = 'Could not reach Baserow. Check your connection and tap Refresh.'
+      if (attempt < MAX_ATTEMPTS) {
+        await sleep(600 * 2 ** (attempt - 1))
+        continue
+      }
+      throw new Error(lastError)
+    }
+
+    if (response.status === 401 || response.status === 403) {
+      throw new Error('Baserow rejected this token. Disconnect and paste a valid database token.')
+    }
+    if (response.status === 429 || response.status >= 500) {
+      lastError =
+        response.status === 429
+          ? 'Baserow is busy (rate limited). Wait a moment and tap Refresh.'
+          : 'Baserow had a server error (' + response.status + '). Tap Refresh to try again.'
+      if (attempt < MAX_ATTEMPTS) {
+        const retryAfter = Number(response.headers.get('Retry-After'))
+        const waitMs =
+          Number.isFinite(retryAfter) && retryAfter > 0
+            ? Math.min(retryAfter * 1000, 10000)
+            : Math.min(800 * 2 ** (attempt - 1), 8000)
+        await sleep(waitMs)
+        continue
+      }
+      throw new Error(lastError)
+    }
+    if (!response.ok) {
+      throw new Error('Baserow request failed (' + response.status + ') for table ' + tableId + '.')
+    }
+    return (await response.json()) as BaserowPage
+  }
+  throw new Error(lastError || 'Baserow request failed for table ' + tableId + '.')
 }
 
 export async function fetchTable(token: string, tableId: number): Promise<BaserowRow[]> {
   const rows: BaserowRow[] = []
   let url: string | null =
-    `https://api.baserow.io/api/database/rows/table/${tableId}/?user_field_names=true&size=200`
+    BASEROW_ORIGIN + '/api/database/rows/table/' + tableId + '/?user_field_names=true&size=200'
   let pages = 0
 
   while (url) {
@@ -23,21 +100,7 @@ export async function fetchTable(token: string, tableId: number): Promise<Basero
     if (pages > 80) {
       throw new Error('Baserow pagination exceeded the safety limit.')
     }
-
-    const response = await fetch(url, {
-      headers: {
-        Authorization: `Token ${token}`,
-      },
-    })
-
-    if (response.status === 401 || response.status === 403) {
-      throw new Error('Baserow rejected this token. Disconnect and paste a valid database token.')
-    }
-    if (!response.ok) {
-      throw new Error(`Baserow request failed (${response.status}) for table ${tableId}.`)
-    }
-
-    const page = (await response.json()) as BaserowPage
+    const page = await fetchPage(url, token, tableId)
     if (Array.isArray(page.results)) {
       rows.push(...page.results)
     }
@@ -47,14 +110,27 @@ export async function fetchTable(token: string, tableId: number): Promise<Basero
   return rows
 }
 
-export async function fetchCrmData(token: string): Promise<CrmData> {
-  const [leads, bookings, callbacks, recordings, documents] = await Promise.all([
-    fetchTable(token, TABLES.leads),
-    fetchTable(token, TABLES.bookings),
-    fetchTable(token, TABLES.callbacks),
-    fetchTable(token, TABLES.recordings),
-    fetchTable(token, TABLES.documents),
-  ])
+let inflight: { token: string; promise: Promise<CrmData> } | null = null
 
+async function loadAll(token: string): Promise<CrmData> {
+  // Load one table at a time (small tables first) so we never burst Baserow
+  // with parallel requests, which can trigger 429 throttling.
+  const bookings = await fetchTable(token, TABLES.bookings)
+  const callbacks = await fetchTable(token, TABLES.callbacks)
+  const recordings = await fetchTable(token, TABLES.recordings)
+  const documents = await fetchTable(token, TABLES.documents)
+  const leads = await fetchTable(token, TABLES.leads)
   return { leads, bookings, callbacks, recordings, documents }
+}
+
+export function fetchCrmData(rawToken: string): Promise<CrmData> {
+  const token = cleanToken(rawToken)
+  // Share one in-flight load (React StrictMode mounts effects twice in dev,
+  // and refresh/auto-refresh can overlap).
+  if (inflight && inflight.token === token) return inflight.promise
+  const promise = loadAll(token).finally(() => {
+    if (inflight?.promise === promise) inflight = null
+  })
+  inflight = { token, promise }
+  return promise
 }
