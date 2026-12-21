@@ -66,7 +66,7 @@ export function TabBar({ active, onChange, counts, signwellPending }: Props) {
 
   return (
     <>
-      <nav className="mx-auto hidden w-full max-w-6xl gap-2 overflow-x-auto px-4 py-3 md:flex">
+      <nav className="mx-auto hidden w-full max-w-6xl flex-wrap gap-2 px-4 py-3 md:flex">
         {TABS.map((tab) => (
           <button
             key={tab.id}

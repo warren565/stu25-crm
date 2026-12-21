@@ -537,6 +537,7 @@ export default function App() {
             onSave={saveContactFromView}
             onDelete={deleteContactFromView}
           />
+        ) : null}
         {tab === 'campaigns' ? (
           <CampaignsView recordings={data.recordings} bookings={activeData.bookings} hideTest={hideTest} contacts={contacts} />
         ) : null}
