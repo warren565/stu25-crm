@@ -230,3 +230,99 @@ export function formatBubbleTime(iso: string): string {
     }).format(d) + ' PT'
   )
 }
+
+/* ------------------------------------------------------------------------------------------
+ * In-CRM sending. Send in the CRM writes an outbound row with Status "Outbox_Pending" and
+ * Source "crm_outbox" to the private Text Messages table; the outbox sender picks it up and
+ * texts it from Google Voice (323) 559-3526, then updates Status to Sent / Failed / Blocked.
+ * ---------------------------------------------------------------------------------------- */
+
+export const CRM_FROM_NUMBER = '(323) 559-3526'
+
+export type OutboundTextInput = {
+  threadPhone: string
+  contactName: string
+  businessName: string
+  body: string
+}
+
+export function newCrmMessageId(): string {
+  return `crm-sms-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+export async function createOutboundText(
+  rawToken: string,
+  tableId: number,
+  input: OutboundTextInput,
+  messageId = newCrmMessageId(),
+): Promise<TextItem> {
+  const token = cleanToken(rawToken)
+  if (!token) throw new Error('No Baserow token.')
+  const payload = {
+    Message_ID: messageId,
+    Thread_Phone: normalizePhone(input.threadPhone),
+    Contact_Name: input.contactName || '',
+    Business_Name: input.businessName || '',
+    Direction: 'outbound',
+    Body: input.body.trim(),
+    Sent_At: new Date().toISOString(),
+    Status: 'Outbox_Pending',
+    Source: 'crm_outbox',
+    Notes: 'Queued from Stu 25 CRM',
+  }
+  const response = await fetch(BASEROW_ORIGIN + '/api/database/rows/table/' + tableId + '/?user_field_names=true', {
+    method: 'POST',
+    headers: { Authorization: 'Token ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    cache: 'no-store',
+  })
+  if (!response.ok) throw new Error('Baserow could not queue this text (' + response.status + ').')
+  return toTextItem((await response.json()) as BaserowRow)
+}
+
+export type SendBadge = { label: string; tone: 'pending' | 'sent' | 'failed' } | null
+
+/** Delivery badge for an outbound bubble. Inbound texts get none. */
+export function sendBadge(msg: TextItem, sending = false): SendBadge {
+  if (msg.direction !== 'outbound') return null
+  const s = (msg.status || '').toLowerCase()
+  if (sending) return { label: 'Sending…', tone: 'pending' }
+  if (s === 'blocked') return { label: 'Blocked', tone: 'failed' }
+  if (s.includes('fail') || s.includes('error') || s === 'undelivered') return { label: 'Failed', tone: 'failed' }
+  if (s === 'outbox_pending' || s === 'pending' || s === 'queued' || s === 'sending') return { label: 'Queued', tone: 'pending' }
+  if (msg.source === 'crm_outbox' || s === 'sent' || s === 'delivered' || s === 'outbox_sent') return { label: 'Sent', tone: 'sent' }
+  return null
+}
+
+/** Fictional sample conversations for Demo Mode only (555-01xx numbers). Nothing real is bundled. */
+export function buildDemoTexts(now = Date.now()): TextItem[] {
+  const ago = (mins: number) => new Date(now - mins * 60000).toISOString()
+  const mk = (
+    id: number,
+    phone: string,
+    contactName: string,
+    businessName: string,
+    direction: 'inbound' | 'outbound',
+    body: string,
+    mins: number,
+    status: string,
+  ): TextItem => ({
+    id,
+    messageId: 'demo-text-' + id,
+    threadPhone: normalizePhone(phone),
+    contactName,
+    businessName,
+    direction,
+    body,
+    sentAt: ago(mins),
+    status,
+    source: direction === 'outbound' ? 'crm_outbox' : 'google_voice',
+    notes: '',
+  })
+  return [
+    mk(1, '(555) 010-1001', 'Sample Owner', 'DEMO Sample Cafe North', 'outbound', 'Hi! This is Warren with Stu 25. We make short videos for local businesses. Open to a quick chat?', 300, 'sent'),
+    mk(2, '(555) 010-1001', 'Sample Owner', 'DEMO Sample Cafe North', 'inbound', 'Sure, what would that look like?', 240, 'unread'),
+    mk(3, '(555) 010-1002', '', 'DEMO Desert Sample Salon', 'inbound', 'Can you send pricing for the social media package?', 90, 'unread'),
+    mk(4, '(555) 010-2001', 'Demo Customer', 'DEMO Sample Booking', 'outbound', 'Thanks for booking! See you tomorrow at 10 AM.', 30, 'outbox_pending'),
+  ]
+}

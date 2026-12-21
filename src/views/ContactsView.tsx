@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import { formatTimestamp } from '../lib/dates'
 import { matchesQuery } from '../lib/fields'
-import { formatPhone, normalizePhone, smsHref, type DerivedContact } from '../lib/contacts'
+import { formatPhone, normalizePhone, type DerivedContact } from '../lib/contacts'
+import { canText, requestText } from '../lib/textCompose'
 import { telHref } from '../lib/links'
 import type { CrmData } from '../types'
 import { EditableName } from '../components/EditableName'
@@ -156,7 +157,7 @@ export function ContactsView({ contacts, onSave, onDelete, savedContacts = {}, b
           {visible.map((c) => {
             const phone = c.phoneRaw || (c.phone.startsWith('name:') ? '' : c.phone)
             const tel = telHref(phone)
-            const sms = smsHref(phone)
+            const sms = canText(phone)
             const editing = editingKey === c.phone
             return (
               <Card key={c.phone}>
@@ -237,12 +238,20 @@ export function ContactsView({ contacts, onSave, onDelete, savedContacts = {}, b
                         </a>
                       ) : null}
                       {sms ? (
-                        <a
-                          href={sms}
+                        <button
+                          type="button"
+                          data-testid="crm-text-button"
+                          onClick={() =>
+                            requestText({
+                              phone,
+                              contactName: c.name,
+                              businessName: displayContactBusiness(c.phone, c.business, savedContacts, businessOverrides),
+                            })
+                          }
                           className="inline-flex min-h-11 items-center justify-center rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 text-sm font-semibold text-sky-200"
                         >
                           Text
-                        </a>
+                        </button>
                       ) : null}
                       <button
                         type="button"

@@ -7,7 +7,7 @@ import { BusinessNameLine, type BusinessEditHandler, type BusinessOverrides } fr
 import { contactNameCleared, contactNameFor, isInboundCall, rowPhone, type ContactMap } from '../lib/contacts'
 import { HEARD_CALLS_EVENT, readHeardCalls, setCallHeard, writeHeardCalls } from '../lib/heardCalls'
 import { BadLeadButton } from '../components/BadLeadButton'
-import { CallButton, Card, EmptyState, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
+import { CallButton, TextButton, Card, EmptyState, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
 
 type Props = {
   recordings: BaserowRow[]
@@ -257,6 +257,7 @@ export function RecordingRowActions({ row, source }: { row: BaserowRow; source: 
     <>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <CallButton phone={field(row, 'Phone', 'phone', 'Caller_Phone', 'caller_phone')} />
+        <TextButton phone={field(row, 'Phone', 'phone', 'Caller_Phone', 'caller_phone')} businessName={field(row, 'Business_Name', 'business_name')} />
         {source.kind === 'drive' ? (
           <a
             href={source.open}

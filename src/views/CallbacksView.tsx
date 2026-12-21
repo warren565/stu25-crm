@@ -3,8 +3,8 @@ import { formatTimestamp } from '../lib/dates'
 import { countTestRows, field, isTestRow, matchesQuery, realRows } from '../lib/fields'
 import type { BaserowRow } from '../types'
 import { contactNameFor, rowPhone, type ContactMap } from '../lib/contacts'
-import { BusinessNameLine, type BusinessEditHandler, type BusinessOverrides } from '../components/BusinessName'
-import { CallButton, Card, EmptyState, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote, UrgencyBadge } from '../components/ui'
+import { BusinessNameLine, displayBusiness, type BusinessEditHandler, type BusinessOverrides } from '../components/BusinessName'
+import { CallButton, TextButton, Card, EmptyState, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote, UrgencyBadge } from '../components/ui'
 
 type Props = {
   callbacks: BaserowRow[]
@@ -83,8 +83,13 @@ export function CallbacksView({ callbacks, hideTest = false, contacts = {}, busi
                     </div>
                   </div>
                   <p className="mt-3 text-sm leading-6 text-zinc-200">{field(row, 'Message', 'message') || 'No message'}</p>
-                  <div className="mt-3">
+                  <div className="mt-3 flex flex-wrap gap-2">
                     <CallButton phone={field(row, 'Phone', 'phone')} />
+                    <TextButton
+                      phone={field(row, 'Phone', 'phone')}
+                      contactName={contactNameFor(contacts, rowPhone(row)) || field(row, 'Caller_Name', 'caller_name')}
+                      businessName={displayBusiness('callbacks', row, contacts, businessOverrides)}
+                    />
                   </div>
                 </div>
               </Card>

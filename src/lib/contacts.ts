@@ -36,11 +36,6 @@ export function formatPhone(phone: string): string {
   return (phone ?? '').trim()
 }
 
-export function smsHref(phone: string): string | null {
-  const digits = (phone ?? '').replace(/[^\d+]/g, '')
-  if (digits.replace(/\D/g, '').length < 7) return null
-  return 'sms:' + digits
-}
 
 function cleanContact(key: string, raw: unknown): Contact | null {
   if (!raw || typeof raw !== 'object') return null

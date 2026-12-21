@@ -4,9 +4,9 @@ import { countTestRows, field, isTestRow, matchesQuery, realRows } from '../lib/
 import { isIgnoredBooking, type IgnoredState } from '../lib/ignored'
 import type { BaserowRow } from '../types'
 import { contactNameFor, rowPhone, type ContactMap } from '../lib/contacts'
-import { BusinessNameLine, type BusinessEditHandler, type BusinessOverrides } from '../components/BusinessName'
+import { BusinessNameLine, displayBusiness, type BusinessEditHandler, type BusinessOverrides } from '../components/BusinessName'
 import { displayNotes } from '../lib/ignoredAt'
-import { CallButton, Card, EmptyState, MapButton, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
+import { CallButton, TextButton, Card, EmptyState, MapButton, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
 
 type Props = {
   bookings: BaserowRow[]
@@ -171,6 +171,11 @@ export function BookingsView({ bookings, hideTest = false, ignoredState, onIgnor
                 ) : null}
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <CallButton phone={field(row, 'Phone', 'phone')} />
+                  <TextButton
+                    phone={field(row, 'Phone', 'phone')}
+                    contactName={contactNameFor(contacts, rowPhone(row)) || field(row, 'Customer_Name', 'customer_name', 'Caller_Name', 'caller_name')}
+                    businessName={displayBusiness('bookings', row, contacts, businessOverrides)}
+                  />
                   <MapButton location={field(row, 'Location', 'location')} />
                   {ignored ? (
                     <button

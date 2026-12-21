@@ -9,7 +9,7 @@ import {
   type BusinessOverrides,
 } from '../components/BusinessName'
 import type { ContactMap } from '../lib/contacts'
-import { CallButton, Card, EmptyState, SearchField, SelectField, StatusBadge, ToggleChip } from '../components/ui'
+import { CallButton, TextButton, Card, EmptyState, SearchField, SelectField, StatusBadge, ToggleChip } from '../components/ui'
 import { isBadLead, type BadLeadState } from '../lib/badLeads'
 
 type Props = {
@@ -188,6 +188,10 @@ export function LeadsView({
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <CallButton phone={field(row, 'Phone', 'phone')} />
+                  <TextButton
+                    phone={field(row, 'Phone', 'phone')}
+                    businessName={displayBusiness('leads', row, contacts, businessOverrides)}
+                  />
                   {website ? (
                     <a
                       href={website}
@@ -325,7 +329,13 @@ export function LeadsView({
               </div>
             </dl>
             <div className="mt-4">
-              <CallButton phone={field(selected, 'Phone', 'phone')} />
+              <div className="flex flex-wrap gap-2">
+                <CallButton phone={field(selected, 'Phone', 'phone')} />
+                <TextButton
+                  phone={field(selected, 'Phone', 'phone')}
+                  businessName={displayBusiness('leads', selected, contacts, businessOverrides)}
+                />
+              </div>
             </div>
           </div>
         </div>

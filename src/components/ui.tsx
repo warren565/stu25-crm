@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { mapsHref, telHref } from '../lib/links'
+import { canText, requestText } from '../lib/textCompose'
 
 export function StatusBadge({ value }: { value: string }) {
   const text = value || 'Unknown'
@@ -57,6 +58,33 @@ export function CallButton({ phone }: { phone: string }) {
     >
       Call {phone}
     </a>
+  )
+}
+
+/**
+ * In-CRM Text button: opens this number's conversation in the Texts tab (or a pre-filled
+ * new conversation) instead of launching the phone's external Messages app.
+ */
+export function TextButton({
+  phone,
+  contactName,
+  businessName,
+}: {
+  phone: string
+  contactName?: string
+  businessName?: string
+}) {
+  if (!canText(phone)) return null
+  return (
+    <button
+      type="button"
+      data-testid="crm-text-button"
+      onClick={() => requestText({ phone, contactName, businessName })}
+      aria-label={'Text ' + phone + ' in the CRM'}
+      className="inline-flex min-h-11 items-center justify-center rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 text-sm font-semibold text-sky-200 active:bg-sky-500/30"
+    >
+      Text
+    </button>
   )
 }
 

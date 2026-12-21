@@ -13,6 +13,7 @@ import {
   type EmailItem,
 } from './lib/emails'
 import { CONTACTS_EVENT as CONTACTS_EVENT_FOR_EMAIL } from './lib/contacts'
+import { OPEN_TEXT_EVENT, type TextTarget } from './lib/textCompose'
 import { TEXT_STATE_EVENT, countUnreadTexts, fetchTexts, readTextState, type TextItem } from './lib/texts'
 import { buildDemoData } from './data/demo'
 import {
@@ -161,6 +162,8 @@ export default function App() {
   const [emailItems, setEmailItems] = useState<EmailItem[]>([])
   const [textItems, setTextItems] = useState<TextItem[]>([])
   const [textVersion, setTextVersion] = useState(0)
+  // Text buttons anywhere in the CRM open the in-app Texts thread/composer (never the phone's Messages app).
+  const [textTarget, setTextTarget] = useState<TextTarget | null>(null)
   const [emailVersion, setEmailVersion] = useState(0)
   // Calls inbox: ids of inbound calls Warren marked "Heard" (localStorage only, never Baserow).
   const [heardCalls, setHeardCalls] = useState<number[]>(readHeardCalls)
@@ -725,6 +728,17 @@ export default function App() {
     setContacts(deleteContact(contact.phone, contact.sources.length > 0))
   }
 
+  useEffect(() => {
+    const onOpenText = (e: Event) => {
+      const detail = (e as CustomEvent<TextTarget>).detail
+      if (!detail) return
+      setTextTarget(detail)
+      setTab('texts')
+    }
+    window.addEventListener(OPEN_TEXT_EVENT, onOpenText)
+    return () => window.removeEventListener(OPEN_TEXT_EVENT, onOpenText)
+  }, [])
+
   const connected = Boolean(token) || demo
 
   // Silent 30s background refresh: tracks in-flight fetches and whether a deferred tick is pending.
@@ -1267,7 +1281,7 @@ export default function App() {
         ) : null}
         {tab === 'bills' ? <BillsView recordings={data.recordings} /> : null}
         {tab === 'email' ? <EmailView token={token} data={data} demo={demo} /> : null}
-        {tab === 'texts' ? <TextsView token={token} demo={demo} /> : null}
+        {tab === 'texts' ? <TextsView token={token} demo={demo} openTarget={textTarget} onTargetHandled={() => setTextTarget(null)} /> : null}
         {tab === 'payments' ? <PaymentsView token={token} demo={demo} /> : null}
         {tab === 'contacts' ? (
           <ContactsView

@@ -2,7 +2,7 @@ import { bookingDateKey, bookingTimeLabel, compareBookings, formatLongDate, paci
 import { isInboundCall } from '../lib/contacts'
 import { countTestRows, field, hasInstagram, hasWebsite, isTestRow, realRows } from '../lib/fields'
 import type { BaserowRow, CrmData } from '../types'
-import { CallButton, Card, EmptyState, MapButton, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
+import { CallButton, TextButton, Card, EmptyState, MapButton, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
 
 type Props = {
   data: CrmData
@@ -104,6 +104,7 @@ export function Overview({ data, hideTest, onOpenCalendar }: Props) {
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 <CallButton phone={field(row, 'Phone', 'phone')} />
+<TextButton phone={field(row, 'Phone', 'phone')} businessName={field(row, 'Business_Name', 'business_name')} />
                 <MapButton location={field(row, 'Location', 'location')} />
               </div>
             </Card>

@@ -13,7 +13,7 @@ import {
 import { countTestRows, field, isTestRow, realRows } from '../lib/fields'
 import type { BaserowRow, CalendarRange } from '../types'
 import { contactNameFor, rowPhone, type ContactMap } from '../lib/contacts'
-import { CallButton, Card, EmptyState, MapButton, StatusBadge, TestBadge, ToggleChip } from '../components/ui'
+import { CallButton, TextButton, Card, EmptyState, MapButton, StatusBadge, TestBadge, ToggleChip } from '../components/ui'
 
 type Props = {
   bookings: BaserowRow[]
@@ -162,6 +162,7 @@ export function CalendarView({ bookings, hideTest = false, contacts = {} }: Prop
               ) : null}
               <div className="mt-3 flex flex-wrap gap-2">
                 <CallButton phone={field(row, 'Phone', 'phone')} />
+<TextButton phone={field(row, 'Phone', 'phone')} businessName={field(row, 'Business_Name', 'business_name')} />
                 <MapButton location={field(row, 'Location', 'location')} />
               </div>
             </Card>

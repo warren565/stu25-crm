@@ -1,26 +1,39 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  CRM_FROM_NUMBER,
   TEXT_STATE_EVENT,
+  TEXTS_TABLE_ID,
+  buildDemoTexts,
   countUnreadTexts,
+  createOutboundText,
   fetchTexts,
   formatBubbleTime,
   formatPhone,
   formatTextTime,
   groupThreads,
   isUnreadText,
+  newCrmMessageId,
+  normalizePhone,
   patchTextStatus,
   readTextState,
+  sendBadge,
   threadTitle,
   writeTextState,
   type TextItem,
   type TextLocalState,
   type TextThread,
 } from '../lib/texts'
+import type { TextTarget } from '../lib/textCompose'
 
 type Props = {
   token: string
   demo?: boolean
+  /** Set when a Text button elsewhere in the CRM asked to open a conversation. */
+  openTarget?: TextTarget | null
+  onTargetHandled?: () => void
 }
+
+type DraftThread = { phone: string; contactName: string; businessName: string }
 
 function BubbleText({ text }: { text: string }) {
   const parts = text.split(/(https?:\/\/[^\s<>"')\]]+)/g)
@@ -39,8 +52,10 @@ function BubbleText({ text }: { text: string }) {
   )
 }
 
-function Bubble({ msg, unread }: { msg: TextItem; unread: boolean }) {
+function Bubble({ msg, unread, sending }: { msg: TextItem; unread: boolean; sending: boolean }) {
   const mine = msg.direction === 'outbound'
+  const badge = sendBadge(msg, sending)
+  const failed = badge?.tone === 'failed'
   return (
     <div className={'flex ' + (mine ? 'justify-end' : 'justify-start')}>
       <div className={'flex max-w-[85%] flex-col ' + (mine ? 'items-end' : 'items-start')}>
@@ -48,40 +63,264 @@ function Bubble({ msg, unread }: { msg: TextItem; unread: boolean }) {
           className={
             'rounded-2xl px-3.5 py-2 ' +
             (mine
-              ? 'rounded-br-md bg-emerald-500 text-zinc-950'
+              ? failed
+                ? 'rounded-br-md border border-rose-400/60 bg-rose-500/20 text-rose-100'
+                : 'rounded-br-md bg-emerald-500 text-zinc-950 ' + (badge?.tone === 'pending' ? 'opacity-80' : '')
               : 'rounded-bl-md border bg-zinc-800 text-zinc-100 ' + (unread ? 'border-sky-400/70' : 'border-zinc-700'))
           }
         >
           <BubbleText text={msg.body || (mine ? '(empty text)' : '(no text)')} />
         </div>
-        <p className="mt-1 px-1 text-[11px] text-zinc-500">
-          {mine ? 'You · ' : ''}
-          {formatBubbleTime(msg.sentAt)}
-          {mine && msg.source && msg.source !== 'google_voice' ? ' · ' + msg.source : ''}
-          {unread ? ' · Unread' : ''}
+        <p className="mt-1 flex flex-wrap items-center justify-end gap-1 px-1 text-[11px] text-zinc-500">
+          <span>
+            {mine ? 'You · ' : ''}
+            {formatBubbleTime(msg.sentAt)}
+            {unread ? ' · Unread' : ''}
+          </span>
+          {badge ? (
+            <span
+              data-testid="send-badge"
+              className={
+                'inline-flex rounded-full border px-1.5 py-px text-[10px] font-semibold ' +
+                (badge.tone === 'failed'
+                  ? 'border-rose-400/60 bg-rose-500/15 text-rose-300'
+                  : badge.tone === 'pending'
+                    ? 'border-amber-400/50 bg-amber-400/10 text-amber-200'
+                    : 'border-emerald-400/40 bg-emerald-500/10 text-emerald-300')
+              }
+            >
+              {badge.tone === 'sent' ? '✓ ' : ''}
+              {badge.label}
+            </span>
+          ) : null}
         </p>
       </div>
     </div>
   )
 }
 
-export function TextsView({ token, demo }: Props) {
-  const [items, setItems] = useState<TextItem[]>([])
-  const [tableId, setTableId] = useState<number | null>(null)
-  const [loading, setLoading] = useState(true)
+const inputClass =
+  'min-h-11 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-[16px] text-zinc-100 outline-none ring-emerald-400/40 placeholder:text-zinc-500 focus:ring-2 sm:text-sm'
+
+/** iMessage-style input bar pinned above the mobile tab bar. */
+function ReplyBar({
+  phone,
+  disabled,
+  onSend,
+  focusKey,
+  initial = '',
+}: {
+  phone: string
+  disabled: boolean
+  onSend: (body: string) => Promise<boolean>
+  focusKey: string | number
+  initial?: string
+}) {
+  const [draft, setDraft] = useState(initial)
+  const [busy, setBusy] = useState(false)
+  const ref = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    // Focus the reply box when a conversation opens (desktop; iPhone opens the keyboard only on tap).
+    const t = window.setTimeout(() => {
+      try {
+        el.focus({ preventScroll: true })
+      } catch {
+        el.focus()
+      }
+    }, 60)
+    return () => window.clearTimeout(t)
+  }, [focusKey])
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = Math.min(el.scrollHeight, 140) + 'px'
+  }, [draft])
+
+  async function submit() {
+    const body = draft.trim()
+    if (!body || busy || disabled) return
+    setBusy(true)
+    const ok = await onSend(body)
+    setBusy(false)
+    if (ok) setDraft('')
+    ref.current?.focus({ preventScroll: true })
+  }
+
+  return (
+    <div
+      data-testid="text-reply-bar"
+      className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-20 -mx-1 rounded-2xl border border-zinc-700 bg-zinc-900/95 p-2 shadow-lg shadow-black/40 backdrop-blur md:bottom-2"
+    >
+      <div className="flex items-end gap-2">
+        <textarea
+          ref={ref}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && window.matchMedia('(min-width: 768px)').matches) {
+              e.preventDefault()
+              void submit()
+            }
+          }}
+          rows={1}
+          placeholder={'Text ' + formatPhone(phone) + '…'}
+          aria-label="Text message"
+          className="max-h-[140px] min-h-11 min-w-0 flex-1 resize-none rounded-2xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-[16px] leading-snug text-zinc-100 outline-none placeholder:text-zinc-500 focus:ring-2 focus:ring-emerald-400/40"
+        />
+        <button
+          type="button"
+          onClick={() => void submit()}
+          disabled={!draft.trim() || busy || disabled}
+          aria-label="Send text"
+          className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-full border border-emerald-400 bg-emerald-500 px-4 text-sm font-bold text-zinc-950 disabled:opacity-40"
+        >
+          {busy ? 'Sending…' : 'Send'}
+        </button>
+      </div>
+      <p className="mt-1 px-1 text-[11px] text-zinc-500">Sends from {CRM_FROM_NUMBER}</p>
+    </div>
+  )
+}
+
+function NewTextForm({
+  onCancel,
+  onStart,
+}: {
+  onCancel: () => void
+  onStart: (draft: DraftThread, body: string) => Promise<boolean>
+}) {
+  const [phone, setPhone] = useState('')
+  const [contactName, setContactName] = useState('')
+  const [businessName, setBusinessName] = useState('')
+  const [body, setBody] = useState('')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const phoneRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    phoneRef.current?.focus({ preventScroll: true })
+  }, [])
+
+  async function send() {
+    const digits = phone.replace(/\D/g, '')
+    if (digits.length < 10) {
+      setErr('Enter a valid phone number (10 digits).')
+      return
+    }
+    if (!body.trim()) {
+      setErr('Write your message first.')
+      return
+    }
+    setErr('')
+    setBusy(true)
+    const ok = await onStart(
+      { phone: normalizePhone(phone), contactName: contactName.trim(), businessName: businessName.trim() },
+      body.trim(),
+    )
+    setBusy(false)
+    if (!ok) setErr('Could not queue this text. Please try again.')
+  }
+
+  return (
+    <section className="space-y-3" data-testid="new-text-form">
+      <div className="flex items-start gap-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="min-h-11 shrink-0 rounded-xl border border-zinc-700 bg-zinc-900 px-3 text-sm font-semibold text-zinc-200"
+        >
+          ← Texts
+        </button>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-lg font-bold text-white">New Text</h2>
+          <p className="text-xs text-zinc-400">Sends from {CRM_FROM_NUMBER}</p>
+        </div>
+      </div>
+      <div className="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-900 p-3">
+        <label className="block text-xs text-zinc-400">
+          Phone number
+          <input
+            ref={phoneRef}
+            type="tel"
+            inputMode="tel"
+            autoComplete="tel"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            placeholder="(702) 555-0142"
+            className={'mt-1 ' + inputClass}
+          />
+        </label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block text-xs text-zinc-400">
+            Contact name (optional)
+            <input type="text" value={contactName} onChange={(e) => setContactName(e.target.value)} className={'mt-1 ' + inputClass} />
+          </label>
+          <label className="block text-xs text-zinc-400">
+            Business name (optional)
+            <input type="text" value={businessName} onChange={(e) => setBusinessName(e.target.value)} className={'mt-1 ' + inputClass} />
+          </label>
+        </div>
+        <label className="block text-xs text-zinc-400">
+          Message
+          <textarea
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            rows={4}
+            placeholder="Write your text…"
+            aria-label="New text message"
+            className="mt-1 w-full resize-y rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-[16px] leading-relaxed text-zinc-100 outline-none focus:ring-2 focus:ring-emerald-400/40"
+          />
+        </label>
+        {err ? <p className="text-xs text-rose-300">{err}</p> : null}
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => void send()}
+            disabled={busy}
+            className="min-h-11 rounded-xl border border-emerald-400 bg-emerald-500 px-4 text-sm font-bold text-zinc-950 disabled:opacity-50"
+          >
+            {busy ? 'Sending…' : 'Send'}
+          </button>
+          <button
+            type="button"
+            onClick={onCancel}
+            className="min-h-11 rounded-xl border border-zinc-700 bg-zinc-900 px-4 text-sm font-semibold text-zinc-200"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+export function TextsView({ token, demo, openTarget, onTargetHandled }: Props) {
+  const [items, setItems] = useState<TextItem[]>(() => (demo ? buildDemoTexts() : []))
+  /** Optimistic / demo outbound rows not yet (or never) returned by Baserow. */
+  const [localOut, setLocalOut] = useState<TextItem[]>([])
+  const [sendingIds, setSendingIds] = useState<Record<string, boolean>>({})
+  const [tableId, setTableId] = useState<number | null>(demo ? null : TEXTS_TABLE_ID)
+  const [loading, setLoading] = useState(!demo)
   const [error, setError] = useState('')
   const [missing, setMissing] = useState(false)
   const [query, setQuery] = useState('')
   const [threadQuery, setThreadQuery] = useState('')
   const [state, setState] = useState<TextLocalState>(readTextState)
   const [openPhone, setOpenPhone] = useState<string | null>(null)
+  const [draftThread, setDraftThread] = useState<DraftThread | null>(null)
+  const [newOpen, setNewOpen] = useState(false)
   const [notice, setNotice] = useState('')
+  const localId = useRef(-1)
 
   const load = useCallback(
     async (silent = false) => {
       if (demo || !token) {
         setLoading(false)
-        setItems([])
         return
       }
       if (!silent) setLoading(true)
@@ -91,6 +330,8 @@ export function TextsView({ token, demo }: Props) {
         setTableId(res.tableId)
         setMissing(!res.tableId)
         setItems(res.items)
+        const ids = new Set(res.items.map((i) => i.messageId))
+        setLocalOut((prev) => prev.filter((m) => !ids.has(m.messageId)))
       } catch (e) {
         if (!silent) setError(e instanceof Error ? e.message : 'Could not load texts.')
       } finally {
@@ -125,9 +366,28 @@ export function TextsView({ token, demo }: Props) {
     }
   }, [])
 
-  const threads = useMemo(() => groupThreads(items, state), [items, state])
-  const unreadTotal = useMemo(() => countUnreadTexts(items, state), [items, state])
+  const allItems = useMemo(() => {
+    const ids = new Set(items.map((i) => i.messageId))
+    return [...items, ...localOut.filter((m) => !ids.has(m.messageId))]
+  }, [items, localOut])
+
+  const threads = useMemo(() => groupThreads(allItems, state), [allItems, state])
+  const unreadTotal = useMemo(() => countUnreadTexts(allItems, state), [allItems, state])
   const unreadThreads = useMemo(() => threads.filter((t) => t.unread > 0).length, [threads])
+
+  // A Text button elsewhere in the CRM: open that number's thread, or a pre-filled new conversation.
+  useEffect(() => {
+    if (!openTarget) return
+    const phone = normalizePhone(openTarget.phone)
+    setNewOpen(false)
+    setThreadQuery('')
+    setNotice('')
+    setOpenPhone(phone)
+    setDraftThread({ phone, contactName: openTarget.contactName || '', businessName: openTarget.businessName || '' })
+    window.scrollTo({ top: 0 })
+    onTargetHandled?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openTarget?.nonce])
 
   const list = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -140,7 +400,37 @@ export function TextsView({ token, demo }: Props) {
     })
   }, [threads, query])
 
-  const open = openPhone ? threads.find((t) => t.phone === openPhone) ?? null : null
+  const existing = openPhone ? threads.find((t) => t.phone === openPhone) ?? null : null
+  const open: TextThread | null = useMemo(() => {
+    if (!openPhone) return null
+    if (existing) {
+      if (draftThread && draftThread.phone === openPhone && (!existing.contactName || !existing.businessName)) {
+        return {
+          ...existing,
+          contactName: existing.contactName || draftThread.contactName,
+          businessName: existing.businessName || draftThread.businessName,
+        }
+      }
+      return existing
+    }
+    if (draftThread && draftThread.phone === openPhone) {
+      const placeholder: TextItem = {
+        id: 0,
+        messageId: 'draft',
+        threadPhone: openPhone,
+        contactName: draftThread.contactName,
+        businessName: draftThread.businessName,
+        direction: 'outbound',
+        body: '',
+        sentAt: '',
+        status: '',
+        source: '',
+        notes: '',
+      }
+      return { phone: openPhone, contactName: draftThread.contactName, businessName: draftThread.businessName, messages: [], last: placeholder, unread: 0 }
+    }
+    return null
+  }, [openPhone, existing, draftThread])
 
   const openMessages = useMemo(() => {
     if (!open) return []
@@ -166,22 +456,96 @@ export function TextsView({ token, demo }: Props) {
 
   function openThread(thread: TextThread) {
     setOpenPhone(thread.phone)
+    setDraftThread(null)
     setThreadQuery('')
     setNotice('')
     window.scrollTo({ top: 0 })
   }
 
+  function closeThread() {
+    setOpenPhone(null)
+    setDraftThread(null)
+    setNotice('')
+  }
+
+  /** Queue an outbound text. Returns true when it was queued (or sent in Demo Mode). */
+  async function sendText(target: DraftThread, body: string): Promise<boolean> {
+    const messageId = newCrmMessageId()
+    const optimistic: TextItem = {
+      id: localId.current--,
+      messageId,
+      threadPhone: normalizePhone(target.phone),
+      contactName: target.contactName || '',
+      businessName: target.businessName || '',
+      direction: 'outbound',
+      body,
+      sentAt: new Date().toISOString(),
+      status: demo ? 'sent' : 'outbox_pending',
+      source: 'crm_outbox',
+      notes: 'Queued from Stu 25 CRM',
+    }
+    setLocalOut((prev) => [...prev, optimistic])
+    setNotice('')
+    if (demo) return true
+    if (!token) {
+      setLocalOut((prev) => prev.map((m) => (m.messageId === messageId ? { ...m, status: 'failed' } : m)))
+      setNotice('Connect Baserow to send texts from the CRM.')
+      return false
+    }
+    setSendingIds((s) => ({ ...s, [messageId]: true }))
+    try {
+      const created = await createOutboundText(token, tableId ?? TEXTS_TABLE_ID, {
+        threadPhone: optimistic.threadPhone,
+        contactName: optimistic.contactName,
+        businessName: optimistic.businessName,
+        body,
+      }, messageId)
+      setLocalOut((prev) => prev.map((m) => (m.messageId === messageId ? { ...created, messageId } : m)))
+      return true
+    } catch (e) {
+      setLocalOut((prev) => prev.map((m) => (m.messageId === messageId ? { ...m, status: 'failed' } : m)))
+      setNotice(e instanceof Error ? e.message : 'Could not queue this text.')
+      return false
+    } finally {
+      setSendingIds((s) => {
+        const next = { ...s }
+        delete next[messageId]
+        return next
+      })
+    }
+  }
+
   const searchClass =
     'min-h-11 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-base text-zinc-100 outline-none ring-emerald-400/40 placeholder:text-zinc-500 focus:ring-2 sm:text-sm'
 
+  if (newOpen) {
+    return (
+      <NewTextForm
+        onCancel={() => setNewOpen(false)}
+        onStart={async (draft, body) => {
+          const ok = await sendText(draft, body)
+          if (ok) {
+            setNewOpen(false)
+            setOpenPhone(draft.phone)
+            setDraftThread(draft)
+            setThreadQuery('')
+            window.scrollTo({ top: 0 })
+          }
+          return ok
+        }}
+      />
+    )
+  }
+
   if (open) {
     const title = threadTitle(open)
+    const isNew = open.messages.length === 0
     return (
-      <section className="space-y-3">
+      <section className="space-y-3" data-testid="text-thread">
         <div className="flex items-start gap-2">
           <button
             type="button"
-            onClick={() => setOpenPhone(null)}
+            onClick={closeThread}
             className="min-h-11 shrink-0 rounded-xl border border-zinc-700 bg-zinc-900 px-3 text-sm font-semibold text-zinc-200"
           >
             ← Texts
@@ -190,53 +554,67 @@ export function TextsView({ token, demo }: Props) {
             <h2 className="truncate text-lg font-bold text-white">{title}</h2>
             <p className="truncate text-xs text-zinc-400">
               {[open.businessName && open.contactName ? open.contactName : '', formatPhone(open.phone)].filter(Boolean).join(' · ')}
-              {' · '}
-              {open.messages.length} {open.messages.length === 1 ? 'message' : 'messages'}
+              {isNew ? ' · New conversation' : ' · ' + open.messages.length + (open.messages.length === 1 ? ' message' : ' messages')}
             </p>
           </div>
-          <div className="flex shrink-0 gap-2">
-            {open.unread > 0 ? (
-              <button
-                type="button"
-                onClick={() => void setThreadStatus(open, 'Read')}
-                className="min-h-11 rounded-xl border border-emerald-400 bg-emerald-500 px-3 text-sm font-bold text-zinc-950"
-              >
-                Mark Read
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void setThreadStatus(open, 'Unread')}
-                disabled={!open.messages.some((m) => m.direction === 'inbound')}
-                className="min-h-11 rounded-xl border border-zinc-700 bg-zinc-900 px-3 text-sm font-semibold text-zinc-200 disabled:opacity-40"
-              >
-                Mark Unread
-              </button>
-            )}
-          </div>
+          {!isNew ? (
+            <div className="flex shrink-0 gap-2">
+              {open.unread > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => void setThreadStatus(open, 'Read')}
+                  className="min-h-11 rounded-xl border border-emerald-400 bg-emerald-500 px-3 text-sm font-bold text-zinc-950"
+                >
+                  Mark Read
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void setThreadStatus(open, 'Unread')}
+                  disabled={!open.messages.some((m) => m.direction === 'inbound')}
+                  className="min-h-11 rounded-xl border border-zinc-700 bg-zinc-900 px-3 text-sm font-semibold text-zinc-200 disabled:opacity-40"
+                >
+                  Mark Unread
+                </button>
+              )}
+            </div>
+          ) : null}
         </div>
 
-        <input
-          type="search"
-          value={threadQuery}
-          onChange={(e) => setThreadQuery(e.target.value)}
-          placeholder="Search this conversation…"
-          aria-label="Search this conversation"
-          className={searchClass}
-        />
+        {!isNew && open.messages.length > 3 ? (
+          <input
+            type="search"
+            value={threadQuery}
+            onChange={(e) => setThreadQuery(e.target.value)}
+            placeholder="Search this conversation…"
+            aria-label="Search this conversation"
+            className={searchClass}
+          />
+        ) : null}
 
-        {notice ? <p className="text-xs text-amber-200">{notice}</p> : null}
+        {notice ? <p className="text-xs text-rose-300">{notice}</p> : null}
 
         <div className="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-950/60 p-3">
-          {openMessages.length === 0 ? (
+          {isNew ? (
+            <p className="py-6 text-center text-sm text-zinc-400">
+              No texts with {formatPhone(open.phone)} yet. Type below to start the conversation.
+            </p>
+          ) : openMessages.length === 0 ? (
             <p className="py-6 text-center text-sm text-zinc-400">No messages match your search.</p>
           ) : (
-            openMessages.map((m) => <Bubble key={m.id} msg={m} unread={isUnreadText(m, state)} />)
+            openMessages.map((m) => <Bubble key={m.messageId + ':' + m.id} msg={m} unread={isUnreadText(m, state)} sending={Boolean(sendingIds[m.messageId])} />)
           )}
         </div>
-        <p className="text-center text-[11px] text-zinc-500">
-          Texts to and from (323) 559-3526 · reply from Google Voice for now
-        </p>
+
+        <ReplyBar
+          phone={open.phone}
+          disabled={false}
+          focusKey={open.phone + ':' + (openTarget?.nonce ?? '')}
+          onSend={(body) =>
+            sendText({ phone: open.phone, contactName: open.contactName, businessName: open.businessName }, body)
+          }
+        />
+        {demo ? <p className="text-center text-[11px] text-zinc-500">Demo Mode: texts stay on this screen and are not sent.</p> : null}
       </section>
     )
   }
@@ -247,17 +625,30 @@ export function TextsView({ token, demo }: Props) {
         <div className="min-w-0">
           <h2 className="text-lg font-bold text-white">Texts</h2>
           <p className="text-xs text-zinc-400">
-            Google Voice (323) 559-3526 · {unreadTotal} unread
+            Google Voice {CRM_FROM_NUMBER} · {unreadTotal} unread
             {unreadThreads ? ' in ' + unreadThreads + (unreadThreads === 1 ? ' conversation' : ' conversations') : ''}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void load()}
-          className="min-h-11 shrink-0 rounded-xl border border-zinc-700 bg-zinc-900 px-3 text-sm font-semibold text-zinc-200"
-        >
-          Refresh
-        </button>
+        <div className="flex shrink-0 gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setNewOpen(true)
+              setNotice('')
+              window.scrollTo({ top: 0 })
+            }}
+            className="min-h-11 rounded-xl border border-emerald-400 bg-emerald-500 px-3 text-sm font-bold text-zinc-950"
+          >
+            + New Text
+          </button>
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="min-h-11 rounded-xl border border-zinc-700 bg-zinc-900 px-3 text-sm font-semibold text-zinc-200"
+          >
+            Refresh
+          </button>
+        </div>
       </div>
 
       <input
@@ -280,11 +671,9 @@ export function TextsView({ token, demo }: Props) {
         <div className="rounded-2xl border border-dashed border-zinc-700 bg-zinc-900/60 px-4 py-10 text-center">
           <p className="text-base font-semibold text-zinc-100">No text messages yet</p>
           <p className="mx-auto mt-2 max-w-md text-sm text-zinc-400">
-            {demo
-              ? 'Demo Mode does not show real texts.'
-              : missing
-                ? 'The private Text Messages table is not set up in Baserow yet. Texts will appear here once it is.'
-                : 'Texts sent to or from your Google Voice (323) 559-3526 will show up here as conversations.'}
+            {missing && !demo
+              ? 'The private Text Messages table is not set up in Baserow yet. Texts will appear here once it is.'
+              : 'Texts sent to or from your Google Voice ' + CRM_FROM_NUMBER + ' will show up here as conversations. Tap + New Text to start one.'}
           </p>
         </div>
       ) : list.length === 0 ? (
@@ -332,6 +721,9 @@ export function TextsView({ token, demo }: Props) {
           })}
         </ul>
       )}
+      {demo && threads.length ? (
+        <p className="text-center text-[11px] text-zinc-500">Demo Mode shows fictional sample conversations only.</p>
+      ) : null}
     </section>
   )
 }
