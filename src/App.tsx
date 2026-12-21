@@ -597,7 +597,12 @@ export default function App() {
 
   const connected = Boolean(token) || demo
 
+  // Silent 30s background refresh: tracks in-flight fetches and whether a deferred tick is pending.
+  const liveFetchInFlight = useRef(0)
+  const silentRefreshDeferred = useRef(false)
+
   const loadLive = useCallback(async (activeToken: string) => {
+    liveFetchInFlight.current += 1
     try {
       const next = await fetchCrmData(activeToken)
       setData(next)
@@ -607,6 +612,7 @@ export default function App() {
       const message = err instanceof Error ? err.message : 'Unable to load Baserow data.'
       setError(message)
     } finally {
+      liveFetchInFlight.current = Math.max(0, liveFetchInFlight.current - 1)
       setLoading(false)
     }
   }, [])
@@ -614,6 +620,7 @@ export default function App() {
   useEffect(() => {
     if (demo || !token) return
     let cancelled = false
+    liveFetchInFlight.current += 1
     fetchCrmData(token)
       .then((next) => {
         if (cancelled) return
@@ -627,12 +634,52 @@ export default function App() {
         setError(message)
       })
       .finally(() => {
+        liveFetchInFlight.current = Math.max(0, liveFetchInFlight.current - 1)
         if (!cancelled) setLoading(false)
       })
     return () => {
       cancelled = true
     }
   }, [demo, token])
+
+  // Always-on silent 30-second background refresh (live mode only).
+  useEffect(() => {
+    if (demo || !token) return
+    const isEditing = () => {
+      const el = document.activeElement as HTMLElement | null
+      if (!el) return false
+      const tag = el.tagName
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
+    }
+    const tick = () => {
+      if (document.visibilityState !== 'visible') return
+      if (liveFetchInFlight.current > 0) return
+      if (isEditing()) {
+        silentRefreshDeferred.current = true
+        return
+      }
+      silentRefreshDeferred.current = false
+      void loadLive(token)
+    }
+    const id = window.setInterval(tick, 30_000)
+    // Run a deferred refresh shortly after Warren finishes inline editing.
+    const onFocusOut = () => {
+      if (!silentRefreshDeferred.current) return
+      window.setTimeout(() => {
+        if (silentRefreshDeferred.current && !isEditing()) tick()
+      }, 1500)
+    }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') tick()
+    }
+    document.addEventListener('focusout', onFocusOut)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.clearInterval(id)
+      document.removeEventListener('focusout', onFocusOut)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [demo, loadLive, token])
 
   useEffect(() => {
     if (!autoRefresh || demo || !token) return
@@ -880,6 +927,7 @@ export default function App() {
         loading={loading}
         hideTest={hideTest}
         autoRefresh={autoRefresh}
+        silentRefresh={!demo}
         onRefresh={() => {
           if (token && !demo) {
             setLoading(true)
