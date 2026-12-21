@@ -158,23 +158,6 @@
       "source": "Gmail search (signwell.com)",
       "verified": false,
       "needsEdit": true
-    },
-    {
-      "id": "livekit",
-      "name": "LiveKit",
-      "category": "tools",
-      "kind": "bill",
-      "plan": "",
-      "amount": null,
-      "amountLabel": "Monthly",
-      "currency": "USD",
-      "dateLabel": "Pay date",
-      "date": "",
-      "status": "No billing email found — tap Edit to set",
-      "notes": "No LiveKit billing or receipt emails found in Gmail. Tap Edit to add plan, amount and pay date.",
-      "source": "Gmail search (livekit)",
-      "verified": false,
-      "needsEdit": true
     }
   ]
 }
