@@ -115,8 +115,7 @@ export function ContactsView({ contacts, onSave, onDelete, savedContacts = {}, b
             Contacts <span className="text-base font-medium text-zinc-400">({contacts.length})</span>
           </h2>
           <p className="text-xs text-zinc-500">
-            People you added with + Add Contact, plus everyone you talked to on the phone (AI calls, bookings, callbacks) or reached by text, email, contract or invoice, merged by phone. Cold leads are not listed here. Saved names show everywhere for the same number. Double-click a name (or tap {'\u270e'}) to rename.
-          </p>
+            Only people you added with + Add Contact, names you saved in Texts or Contacts, and customers you entered in the Customers tab. Nothing is added here automatically.</p>
         </div>
         <button
           type="button"
@@ -150,7 +149,7 @@ export function ContactsView({ contacts, onSave, onDelete, savedContacts = {}, b
       {visible.length === 0 ? (
         <EmptyState
           title="No contacts yet"
-          detail="Rename a caller in Calls, or tap + Add Contact to add someone."
+          detail="Tap + Add Contact to add someone, or save a name in a Texts conversation. Contacts only shows people you add or save yourself."
         />
       ) : (
         <div className="space-y-3">
@@ -269,7 +268,7 @@ export function ContactsView({ contacts, onSave, onDelete, savedContacts = {}, b
                       >
                         Edit
                       </button>
-                      {c.saved ? (
+                      {c.saved || c.sources.includes('Customers') ? (
                         confirmDelete === c.phone ? (
                           <span className="ml-auto flex gap-2">
                             <button
@@ -280,7 +279,7 @@ export function ContactsView({ contacts, onSave, onDelete, savedContacts = {}, b
                               }}
                               className="min-h-11 rounded-xl border border-red-400/50 bg-red-500/15 px-3 text-sm font-semibold text-red-200"
                             >
-                              Confirm delete
+                              Confirm remove
                             </button>
                             <button
                               type="button"
@@ -296,7 +295,7 @@ export function ContactsView({ contacts, onSave, onDelete, savedContacts = {}, b
                             onClick={() => setConfirmDelete(c.phone)}
                             className="ml-auto min-h-11 rounded-xl border border-zinc-700 px-3 text-sm font-semibold text-zinc-400"
                           >
-                            Delete
+                            Remove
                           </button>
                         )
                       ) : null}

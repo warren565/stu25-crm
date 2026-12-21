@@ -585,12 +585,24 @@ export function buildContacts(
     if (r.businessCleared === true) entry.business = ''
   }
 
-  // Warren's rule: no number in Contacts without a name attached. Keep a contact only when
-  // it has a real person name or a real business name (from CRM rows, a saved/edited contact,
-  // or a business name saved on this device). Naming a bare number in Texts, Calls or
-  // + Add Contact saves it as a contact, so it shows up here right away.
+  // Warren's final rule: Contacts only lists people he entered or saved himself in the CRM:
+  // + Add Contact, a name he saved/edited in Texts or Contacts (stored on this device), and
+  // customers he entered in the Customers tab. Emails, SignWell, Calls, Bookings, Callbacks,
+  // Leads, Invoices and unedited Texts never create a Contacts row; they only add activity
+  // (sources, call counts, last call) to a contact that is already saved.
+  const isDeleted = (key: string) => {
+    const r = rawEntry(key)
+    return Boolean(r && r.deleted === true)
+  }
   return [...map.values()]
-    .filter((entry) => hasFirstAndLastName(entry.name))
+    .filter((entry) => {
+      if (isDeleted(entry.phone)) return false
+      const savedByUser = entry.saved && Boolean(entry.name.trim() || entry.business.trim())
+      const fromCustomers = entry.sources.includes('Customers')
+      if (!savedByUser && !fromCustomers) return false
+      if (savedByUser) return true
+      return isRealContactName(entry.name) || isRealContactName(entry.business)
+    })
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
 }
 
