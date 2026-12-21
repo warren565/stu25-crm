@@ -117,6 +117,71 @@ export function deleteContact(key: string, keepTombstone: boolean): ContactMap {
   return readContacts()
 }
 
+export type BusinessTable = 'leads' | 'bookings' | 'callbacks' | 'recordings'
+
+/** Row key for business-name overrides, e.g. "leads:12". */
+export function businessRowKey(table: BusinessTable, rowId: number): string {
+  return table + ':' + rowId
+}
+
+/** Contact-store key for a row: normalized phone, or a row key when the row has no usable phone. */
+export function contactBusinessKeyFor(table: BusinessTable, rowId: number, phone: string): string {
+  return normalizePhone(phone) || businessRowKey(table, rowId)
+}
+
+/** Business name saved on the phone-linked contact, or '' when none. */
+export function contactBusinessFor(contacts: ContactMap, phone: string): string {
+  const key = normalizePhone(phone)
+  if (!key) return ''
+  return contacts[key]?.business?.trim() ?? ''
+}
+
+/**
+ * Save a corrected business name on the phone-linked contact (stu25_contacts_v1).
+ * A contact that has no name yet takes the business as its name so the entry is
+ * kept (nameless entries are treated as deleted contacts).
+ */
+/** Business saved for a contact key, read from raw storage (entries with no name count too). */
+export function rawContactBusiness(key: string): string {
+  const entry = readRawContacts()[key] as Record<string, unknown> | undefined
+  return entry && typeof entry.business === 'string' ? entry.business.trim() : ''
+}
+
+/**
+ * Save a corrected business name on the phone-linked contact (stu25_contacts_v1)
+ * without changing the contact's saved caller name. A contact that does not exist
+ * yet is stored with an empty name; such business-only entries are read by
+ * business lookups but never treated as a saved caller name.
+ */
+export function saveContactBusiness(key: string, phoneRaw: string, business: string): void {
+  const raw = readRawContacts()
+  const prev = raw[key] as Record<string, unknown> | undefined
+  const str = (v: unknown) => (typeof v === 'string' ? v : '')
+  const deleted = Boolean(prev && prev.deleted === true)
+  raw[key] = {
+    phone: key,
+    phoneRaw: str(prev?.phoneRaw) || phoneRaw,
+    name: deleted ? '' : str(prev?.name),
+    business,
+    relationship: str(prev?.relationship),
+    notes: str(prev?.notes),
+    updatedAt: new Date().toISOString(),
+    custom: prev ? prev.custom !== false : true,
+    ...(deleted ? { deleted: true } : {}),
+  }
+  writeRawContacts(raw)
+}
+
+/** Business names saved on contacts, keyed like contacts (includes business-only entries). */
+export function readContactBusinesses(): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(readRawContacts())) {
+    const b = value && typeof value === 'object' ? (value as Record<string, unknown>).business : ''
+    if (typeof b === 'string' && b.trim()) out[key] = b.trim()
+  }
+  return out
+}
+
 /** Contact name saved for a phone number, or '' when none. */
 export function contactNameFor(contacts: ContactMap, phone: string): string {
   const key = normalizePhone(phone)

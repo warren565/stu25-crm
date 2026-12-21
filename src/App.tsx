@@ -3,7 +3,7 @@ import { ConnectScreen } from './components/ConnectScreen'
 import { Header } from './components/Header'
 import { TabBar } from './components/TabBar'
 import { buildDemoData } from './data/demo'
-import { fetchCrmData, updateBookingStatus, updateRecordingName, updateSignWellStatus } from './lib/baserow'
+import { fetchCrmData, updateBookingStatus, updateBusinessName, updateRecordingName, updateSignWellStatus } from './lib/baserow'
 import {
   CONTACTS_EVENT,
   buildContacts,
@@ -14,6 +14,11 @@ import {
   readNameQueue,
   rowPhone,
   saveContact,
+  saveContactBusiness,
+  rawContactBusiness,
+  businessRowKey,
+  contactBusinessKeyFor,
+  type BusinessTable,
   writeNameQueue,
   type ContactMap,
   type DerivedContact,
@@ -69,6 +74,13 @@ import {
 } from './lib/ignoredSignwell'
 import { ContactsView, type ContactDraft } from './views/ContactsView'
 import { HEARD_CALLS_EVENT, HEARD_CALLS_KEY, readHeardCalls, writeHeardCalls } from './lib/heardCalls'
+import {
+  BUSINESS_EVENT,
+  readBusinessOverrides,
+  rowBusinessName,
+  writeBusinessOverrides,
+  type BusinessOverrides,
+} from './components/BusinessName'
 
 function initialToken(): string {
   return consumeHashToken() ?? readToken()
@@ -97,6 +109,7 @@ export default function App() {
   const [heardCalls, setHeardCalls] = useState<number[]>(readHeardCalls)
   const [contactNotice, setContactNotice] = useState('')
   const nameQueueRunning = useRef(false)
+  const [businessOverrides, setBusinessOverrides] = useState<BusinessOverrides>(readBusinessOverrides)
   // Latest booking rows, so a queued Baserow write sees the result of the previous one.
   const bookingsRef = useRef<BaserowRow[]>([])
   // Serialize Baserow writes per booking so quick Ignore -> Restore taps land in order.
@@ -305,6 +318,105 @@ export default function App() {
 
   const contactList = useMemo(() => buildContacts(data, contacts, hideTest), [data, contacts, hideTest])
 
+  // Business names corrected on this device, kept in sync across open CRM tabs.
+  useEffect(() => {
+    function reload() {
+      setBusinessOverrides(readBusinessOverrides())
+    }
+    window.addEventListener('storage', reload)
+    window.addEventListener(BUSINESS_EVENT, reload)
+    return () => {
+      window.removeEventListener('storage', reload)
+      window.removeEventListener(BUSINESS_EVENT, reload)
+    }
+  }, [])
+
+  function applyBusinessOverrides(next: BusinessOverrides) {
+    writeBusinessOverrides(next)
+    setBusinessOverrides(next)
+  }
+
+  function setRowBusiness(table: BusinessTable, ids: Set<number>, business: string) {
+    const column = table === 'leads' ? 'business_name' : 'Business_Name'
+    setData((current) => ({
+      ...current,
+      [table]: current[table].map((item) => (ids.has(item.id) ? { ...item, [column]: business } : item)),
+    }))
+  }
+
+  /**
+   * Correct a business name from any tab: remember it on this device (row override +
+   * phone-linked contact in stu25_contacts_v1), update the row locally, and PATCH the
+   * real Baserow business field (Leads: business_name, others: Business_Name).
+   */
+  async function editBusiness(table: BusinessTable, row: BaserowRow, business: string) {
+    const next = business.trim()
+    if (!next) return
+    const phoneRaw = rowPhone(row)
+    const contactKey = contactBusinessKeyFor(table, row.id, phoneRaw)
+    const overrides = readBusinessOverrides()
+    overrides[businessRowKey(table, row.id)] = next
+    overrides['contact:' + contactKey] = next
+    applyBusinessOverrides(overrides)
+    saveContactBusiness(contactKey, phoneRaw, next)
+    setContacts(readContacts())
+    setRowBusiness(table, new Set([row.id]), next)
+    setContactNotice('')
+    if (demo || !token) {
+      setContactNotice('Business name saved on this device (Demo Mode does not write to Baserow).')
+      return
+    }
+    try {
+      await updateBusinessName(token, table, row.id, next)
+    } catch {
+      setContactNotice(
+        'Business name saved on this device and shown everywhere here. Baserow could not be updated (it may be read-only or offline).',
+      )
+    }
+  }
+
+  /**
+   * Correct a contact's business from the Contacts tab: save it on the contact and
+   * PATCH every Baserow row (calls, bookings, callbacks, leads) with the same phone.
+   */
+  async function editContactBusiness(contact: DerivedContact, business: string) {
+    const next = business.trim()
+    if (!next) return
+    const key = contact.phone
+    const overrides = readBusinessOverrides()
+    overrides['contact:' + key] = next
+    const targets: { table: BusinessTable; id: number }[] = []
+    const phoneKey = /^(name|lead|row):/.test(key) ? '' : key
+    if (phoneKey) {
+      for (const table of ['recordings', 'bookings', 'callbacks', 'leads'] as BusinessTable[]) {
+        for (const item of data[table]) {
+          if (normalizePhone(rowPhone(item)) === phoneKey) {
+            targets.push({ table, id: item.id })
+            overrides[businessRowKey(table, item.id)] = next
+          }
+        }
+      }
+    }
+    applyBusinessOverrides(overrides)
+    saveContactBusiness(key, contact.phoneRaw, next)
+    setContacts(readContacts())
+    for (const table of ['recordings', 'bookings', 'callbacks', 'leads'] as BusinessTable[]) {
+      const ids = new Set(targets.filter((t) => t.table === table).map((t) => t.id))
+      if (ids.size) setRowBusiness(table, ids, next)
+    }
+    setContactNotice('')
+    if (demo || !token) {
+      setContactNotice('Business name saved on this device (Demo Mode does not write to Baserow).')
+      return
+    }
+    const results = await Promise.allSettled(targets.map((t) => updateBusinessName(token, t.table, t.id, next)))
+    if (results.some((r) => r.status === 'rejected')) {
+      setContactNotice(
+        'Business name saved on this device and shown everywhere here. Baserow could not be updated (it may be read-only or offline).',
+      )
+    }
+  }
+
   /** Retry Baserow name writes that failed earlier (offline / read-only token). */
   const flushNameQueue = useCallback(async () => {
     if (demo || !token || nameQueueRunning.current) return
@@ -359,7 +471,7 @@ export default function App() {
         phone: key,
         phoneRaw,
         name,
-        business: existing?.business || '',
+        business: existing?.business || rawContactBusiness(key),
         relationship: existing?.relationship || '',
         notes: existing?.notes || '',
         updatedAt: new Date().toISOString(),
@@ -371,6 +483,21 @@ export default function App() {
       key.startsWith('row:')
         ? [row]
         : data.recordings.filter((item) => normalizePhone(rowPhone(item)) === key)
+    // Caller renames write Business_Name on calls. Keep the business the row showed
+    // before the rename so it is not replaced by the caller's new name.
+    if (!existing?.business) {
+      const overrides = readBusinessOverrides()
+      let changed = false
+      for (const item of targets) {
+        const rk = businessRowKey('recordings', item.id)
+        const shown = rk in overrides ? overrides[rk] : rowBusinessName('recordings', item)
+        if (shown && !(rk in overrides)) {
+          overrides[rk] = shown
+          changed = true
+        }
+      }
+      if (changed) applyBusinessOverrides(overrides)
+    }
     const queue = readNameQueue()
     for (const item of targets) queue[String(item.id)] = name
     writeNameQueue(queue)
@@ -667,8 +794,16 @@ export default function App() {
             onIgnore={(row) => void ignoreBooking(row)}
             onRestore={(row) => void restoreBooking(row)}
             contacts={contacts}
+            businessOverrides={businessOverrides}
+            onEditBusiness={(table, row, business) => void editBusiness(table, row, business)}
           /> : null}
-        {tab === 'callbacks' ? <CallbacksView callbacks={data.callbacks} hideTest={hideTest} contacts={contacts} /> : null}
+        {tab === 'callbacks' ? <CallbacksView
+            callbacks={data.callbacks}
+            hideTest={hideTest}
+            contacts={contacts}
+            businessOverrides={businessOverrides}
+            onEditBusiness={(table, row, business) => void editBusiness(table, row, business)}
+          /> : null}
         {tab === 'recordings' ? (
           <RecordingsView
             recordings={data.recordings}
@@ -677,6 +812,8 @@ export default function App() {
             onRename={(row, name) => void renameCall(row, name)}
             heardIds={heardCalls}
             onHeardChange={changeHeardCalls}
+            businessOverrides={businessOverrides}
+            onEditBusiness={(table, row, business) => void editBusiness(table, row, business)}
           />
         ) : null}
         {tab === 'signwell' ? (
@@ -689,7 +826,14 @@ export default function App() {
             notice={signWellIgnoreNotice}
           />
         ) : null}
-        {tab === 'leads' ? <LeadsView leads={visible.leads} /> : null}
+        {tab === 'leads' ? (
+          <LeadsView
+            leads={visible.leads}
+            contacts={contacts}
+            businessOverrides={businessOverrides}
+            onEditBusiness={(table, row, business) => void editBusiness(table, row, business)}
+          />
+        ) : null}
         {tab === 'bills' ? <BillsView recordings={data.recordings} /> : null}
         {tab === 'contacts' ? (
           <ContactsView
@@ -697,10 +841,20 @@ export default function App() {
             hideTest={hideTest}
             onSave={saveContactFromView}
             onDelete={deleteContactFromView}
+            savedContacts={contacts}
+            businessOverrides={businessOverrides}
+            onEditBusiness={(contact, business) => void editContactBusiness(contact, business)}
           />
         ) : null}
         {tab === 'campaigns' ? (
-          <CampaignsView recordings={data.recordings} bookings={activeData.bookings} hideTest={hideTest} contacts={contacts} />
+          <CampaignsView
+            recordings={data.recordings}
+            bookings={activeData.bookings}
+            hideTest={hideTest}
+            contacts={contacts}
+            businessOverrides={businessOverrides}
+            onEditBusiness={(table, row, business) => void editBusiness(table, row, business)}
+          />
         ) : null}
       </main>
     </div>

@@ -3,15 +3,18 @@ import { formatTimestamp } from '../lib/dates'
 import { countTestRows, field, isTestRow, matchesQuery, realRows } from '../lib/fields'
 import type { BaserowRow } from '../types'
 import { contactNameFor, rowPhone, type ContactMap } from '../lib/contacts'
+import { BusinessNameLine, type BusinessEditHandler, type BusinessOverrides } from '../components/BusinessName'
 import { CallButton, Card, EmptyState, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote, UrgencyBadge } from '../components/ui'
 
 type Props = {
   callbacks: BaserowRow[]
   hideTest?: boolean
   contacts?: ContactMap
+  businessOverrides?: BusinessOverrides
+  onEditBusiness?: BusinessEditHandler
 }
 
-export function CallbacksView({ callbacks, hideTest = false, contacts = {} }: Props) {
+export function CallbacksView({ callbacks, hideTest = false, contacts = {}, businessOverrides = {}, onEditBusiness }: Props) {
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('all')
 
@@ -64,6 +67,13 @@ export function CallbacksView({ callbacks, hideTest = false, contacts = {} }: Pr
                       <p className="text-base font-semibold text-white">
                         {contactNameFor(contacts, rowPhone(row)) || field(row, 'Caller_Name', 'caller_name') || 'Unknown caller'}
                       </p>
+                      <BusinessNameLine
+                        table="callbacks"
+                        row={row}
+                        contacts={contacts}
+                        overrides={businessOverrides}
+                        onEdit={onEditBusiness}
+                      />
                       <p className="text-xs text-zinc-400">{formatTimestamp(field(row, 'Created_At', 'created_at'))}</p>
                     </div>
                     <div className="flex flex-col items-end gap-1">

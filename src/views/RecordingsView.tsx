@@ -3,6 +3,7 @@ import { formatDuration, formatTimestamp } from '../lib/dates'
 import { countTestRows, field, isTestRow, matchesQuery, realRows } from '../lib/fields'
 import type { BaserowRow } from '../types'
 import { EditableName } from '../components/EditableName'
+import { BusinessNameLine, type BusinessEditHandler, type BusinessOverrides } from '../components/BusinessName'
 import { contactNameFor, isInboundCall, rowPhone, type ContactMap } from '../lib/contacts'
 import { HEARD_CALLS_EVENT, readHeardCalls, setCallHeard, writeHeardCalls } from '../lib/heardCalls'
 import { CallButton, Card, EmptyState, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
@@ -15,6 +16,8 @@ type Props = {
   /** Heard call ids (localStorage stu25_heard_calls_v1). Managed by App when provided. */
   heardIds?: number[]
   onHeardChange?: (ids: number[]) => void
+  businessOverrides?: BusinessOverrides
+  onEditBusiness?: BusinessEditHandler
 }
 
 const AGENTS = ['War', 'Michelle', 'Kelly']
@@ -336,6 +339,8 @@ export function RecordingsView({
   onRename,
   heardIds,
   onHeardChange,
+  businessOverrides = {},
+  onEditBusiness,
 }: Props) {
   // Warren wants the Calls tab to show ONLY inbound calls. Outbound rows stay in Baserow, just hidden here.
   const recordings = useMemo(() => allRecordings.filter(isInboundCall), [allRecordings])
@@ -498,6 +503,13 @@ export function RecordingsView({
                         callTitle(row, notes, contacts)
                       )}
                     </div>
+                    <BusinessNameLine
+                      table="recordings"
+                      row={row}
+                      contacts={contacts}
+                      overrides={businessOverrides}
+                      onEdit={onEditBusiness}
+                    />
                     {meta.length > 0 ? <p className="text-sm capitalize text-zinc-400">{meta.join(' · ')}</p> : null}
                     <p className="text-xs text-zinc-500">{formatTimestamp(field(row, 'Timestamp', 'timestamp', 'Recorded_At', 'recorded_at'))}</p>
                   </div>

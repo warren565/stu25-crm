@@ -26,6 +26,7 @@ import {
 } from '../lib/campaigns'
 import type { BaserowRow } from '../types'
 import { contactNameFor, rowPhone, type ContactMap } from '../lib/contacts'
+import { BusinessNameLine, type BusinessEditHandler, type BusinessOverrides } from '../components/BusinessName'
 import { Card, EmptyState, StatusBadge, TestBadge } from '../components/ui'
 import {
   RecordingRowActions,
@@ -40,6 +41,8 @@ type Props = {
   bookings: BaserowRow[]
   hideTest?: boolean
   contacts?: ContactMap
+  businessOverrides?: BusinessOverrides
+  onEditBusiness?: BusinessEditHandler
 }
 
 const AGENTS: CampaignAgent[] = ['Kelly', 'War', 'Team']
@@ -303,10 +306,14 @@ function OutboundCallCard({
   call,
   contacts,
   onTag,
+  businessOverrides,
+  onEditBusiness,
 }: {
   call: TaggedCall
   contacts: ContactMap
   onTag: (rowId: number, tag: CallTag | null) => void
+  businessOverrides: BusinessOverrides
+  onEditBusiness?: BusinessEditHandler
 }) {
   const { row, bucket, manual } = call
   const source = recordingSource(row)
@@ -329,6 +336,13 @@ function OutboundCallCard({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-base font-semibold text-white">{title}</p>
+          <BusinessNameLine
+            table="recordings"
+            row={row}
+            contacts={contacts}
+            overrides={businessOverrides}
+            onEdit={onEditBusiness}
+          />
           <p className="text-sm capitalize text-zinc-400">{meta.join(' · ')}</p>
           <p className="text-xs text-zinc-500">{formatTimestamp(field(row, 'Timestamp', 'timestamp', 'Recorded_At', 'recorded_at'))}</p>
         </div>
@@ -410,6 +424,8 @@ function CampaignCard({
   bookingPhones,
   tags,
   onTag,
+  businessOverrides,
+  onEditBusiness,
 }: {
   campaign: CampaignView
   open: boolean
@@ -419,6 +435,8 @@ function CampaignCard({
   bookingPhones: Set<string>
   tags: CallTags
   onTag: (rowId: number, tag: CallTag | null) => void
+  businessOverrides: BusinessOverrides
+  onEditBusiness?: BusinessEditHandler
 }) {
   const [filter, setFilter] = useState<CallFilter>('prospects')
   const [query, setQuery] = useState('')
@@ -624,7 +642,7 @@ function CampaignCard({
                   {q ? ' matching “' + query.trim() + '”' : ''}
                 </p>
                 {page.map((c) => (
-                  <OutboundCallCard key={c.row.id} call={c} contacts={contacts} onTag={onTag} />
+                  <OutboundCallCard key={c.row.id} call={c} contacts={contacts} onTag={onTag} businessOverrides={businessOverrides} onEditBusiness={onEditBusiness} />
                 ))}
                 {left > 0 ? (
                   <button
@@ -653,7 +671,7 @@ function CampaignCard({
   )
 }
 
-export function CampaignsView({ recordings, bookings, hideTest = false, contacts = {} }: Props) {
+export function CampaignsView({ recordings, bookings, hideTest = false, contacts = {}, businessOverrides = {}, onEditBusiness }: Props) {
   const [state, setState] = useState<CampaignsLocalState>(readCampaignsState)
   const [tags, setTags] = useState<CallTags>(readCallTags)
   const [creating, setCreating] = useState(false)
@@ -803,6 +821,8 @@ export function CampaignsView({ recordings, bookings, hideTest = false, contacts
               bookingPhones={bookingPhones}
               tags={tags}
               onTag={onTag}
+              businessOverrides={businessOverrides}
+              onEditBusiness={onEditBusiness}
             />
           ))}
         </div>

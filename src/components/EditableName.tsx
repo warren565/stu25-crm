@@ -7,13 +7,15 @@ type Props = {
   /** Accessible label for the edit button, e.g. "Edit caller name". */
   label?: string
   placeholder?: string
+  /** Text shown (muted) when value is empty, e.g. "Add business name". */
+  emptyLabel?: string
 }
 
 /**
  * Inline-editable text: double-click the text, or tap the pencil (works on
  * iPhone Safari where double-tap zooms). Enter / Save commits, Esc / Cancel reverts.
  */
-export function EditableName({ value, onSave, className = '', label = 'Edit name', placeholder }: Props) {
+export function EditableName({ value, onSave, className = '', label = 'Edit name', placeholder, emptyLabel }: Props) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(value)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -79,9 +81,9 @@ export function EditableName({ value, onSave, className = '', label = 'Edit name
       <span
         onDoubleClick={start}
         title="Double-click to rename"
-        className={'min-w-0 cursor-text select-none ' + className}
+        className={'min-w-0 cursor-text select-none ' + className + (!value && emptyLabel ? ' italic text-zinc-500' : '')}
       >
-        {value}
+        {value || emptyLabel || value}
       </span>
       <button
         type="button"

@@ -5,6 +5,8 @@ import { formatPhone, normalizePhone, smsHref, type DerivedContact } from '../li
 import { telHref } from '../lib/links'
 import type { CrmData } from '../types'
 import { EditableName } from '../components/EditableName'
+import { displayContactBusiness, type BusinessOverrides } from '../components/BusinessName'
+import type { ContactMap } from '../lib/contacts'
 import { Card, EmptyState, SearchField, TestBadge } from '../components/ui'
 
 export type ContactDraft = {
@@ -19,6 +21,9 @@ type Props = {
   hideTest?: boolean
   onSave: (contact: DerivedContact | null, draft: ContactDraft) => void
   onDelete: (contact: DerivedContact) => void
+  savedContacts?: ContactMap
+  businessOverrides?: BusinessOverrides
+  onEditBusiness?: (contact: DerivedContact, business: string) => void
 }
 
 const inputClass =
@@ -87,7 +92,7 @@ function ContactForm({
   )
 }
 
-export function ContactsView({ contacts, onSave, onDelete }: Props) {
+export function ContactsView({ contacts, onSave, onDelete, savedContacts = {}, businessOverrides = {}, onEditBusiness }: Props) {
   const [query, setQuery] = useState('')
   const [adding, setAdding] = useState(false)
   const [editingKey, setEditingKey] = useState<string | null>(null)
@@ -177,7 +182,25 @@ export function ContactsView({ contacts, onSave, onDelete }: Props) {
                             onSave={(name) => onSave(c, { phone, name, business: c.business, notes: c.notes })}
                           />
                         </p>
-                        {c.business ? <p className="text-sm text-zinc-300">{c.business}</p> : null}
+                        {(() => {
+                          const business = displayContactBusiness(c.phone, c.business, savedContacts, businessOverrides)
+                          if (!business && !onEditBusiness) return null
+                          return (
+                            <p className="flex flex-wrap items-center gap-1 text-sm text-zinc-300">
+                              <span className="text-zinc-500">Business:</span>
+                              {onEditBusiness ? (
+                                <EditableName
+                                  value={business}
+                                  emptyLabel="Add business name"
+                                  label={'Edit business for ' + c.name}
+                                  onSave={(next) => onEditBusiness(c, next)}
+                                />
+                              ) : (
+                                <span>{business}</span>
+                              )}
+                            </p>
+                          )
+                        })()}
                         {phone ? <p className="text-sm text-zinc-400">{formatPhone(phone)}</p> : <p className="text-sm text-zinc-500">No phone</p>}
                       </div>
                       <div className="flex flex-col items-end gap-1">

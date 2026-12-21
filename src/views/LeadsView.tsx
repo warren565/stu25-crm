@@ -2,10 +2,20 @@ import { useMemo, useState } from 'react'
 import { field, hasInstagram, hasWebsite as rowHasWebsite, leadInstagram, leadWebsite, matchesQuery } from '../lib/fields'
 import { instagramHref, websiteHref } from '../lib/links'
 import type { BaserowRow } from '../types'
+import { EditableName } from '../components/EditableName'
+import {
+  displayBusiness,
+  type BusinessEditHandler,
+  type BusinessOverrides,
+} from '../components/BusinessName'
+import type { ContactMap } from '../lib/contacts'
 import { CallButton, Card, EmptyState, SearchField, SelectField, StatusBadge, ToggleChip } from '../components/ui'
 
 type Props = {
   leads: BaserowRow[]
+  contacts?: ContactMap
+  businessOverrides?: BusinessOverrides
+  onEditBusiness?: BusinessEditHandler
 }
 
 const PAGE_SIZE = 50
@@ -14,7 +24,7 @@ function leadName(row: BaserowRow): string {
   return field(row, 'Business_Name', 'business_name', 'Name', 'name') || 'Unnamed lead'
 }
 
-export function LeadsView({ leads }: Props) {
+export function LeadsView({ leads, contacts = {}, businessOverrides = {}, onEditBusiness }: Props) {
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('all')
   const [hasWebsite, setHasWebsite] = useState(false)
@@ -107,15 +117,26 @@ export function LeadsView({ leads }: Props) {
             const instagram = instagramHref(leadInstagram(row))
             return (
               <Card key={row.id}>
-                <button type="button" onClick={() => setSelected(row)} className="w-full text-left">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <p className="text-base font-semibold text-white">{leadName(row)}</p>
-                      <p className="text-sm text-zinc-400">{field(row, 'category', 'Category') || 'Uncategorized'}</p>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-base font-semibold text-white">
+                      {onEditBusiness ? (
+                        <EditableName
+                          value={displayBusiness('leads', row, contacts, businessOverrides) || leadName(row)}
+                          label="Edit business name"
+                          onSave={(next) => onEditBusiness('leads', row, next)}
+                        />
+                      ) : (
+                        leadName(row)
+                      )}
                     </div>
-                    <StatusBadge value={field(row, 'Status', 'status')} />
+                    <button type="button" onClick={() => setSelected(row)} className="block text-left">
+                      <p className="text-sm text-zinc-400">{field(row, 'category', 'Category') || 'Uncategorized'}</p>
+                      <span className="text-xs text-zinc-500 underline underline-offset-2">Details</span>
+                    </button>
                   </div>
-                </button>
+                  <StatusBadge value={field(row, 'Status', 'status')} />
+                </div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <CallButton phone={field(row, 'Phone', 'phone')} />
                   {website ? (
@@ -172,7 +193,17 @@ export function LeadsView({ leads }: Props) {
           <div className="max-h-[85svh] w-full max-w-lg overflow-y-auto rounded-3xl border border-zinc-700 bg-zinc-900 p-5">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-lg font-semibold text-white">{leadName(selected)}</p>
+                <div className="text-lg font-semibold text-white">
+                  {onEditBusiness ? (
+                    <EditableName
+                      value={displayBusiness('leads', selected, contacts, businessOverrides) || leadName(selected)}
+                      label="Edit business name"
+                      onSave={(next) => onEditBusiness('leads', selected, next)}
+                    />
+                  ) : (
+                    leadName(selected)
+                  )}
+                </div>
                 <p className="text-sm text-zinc-400">{field(selected, 'category', 'Category')}</p>
               </div>
               <button

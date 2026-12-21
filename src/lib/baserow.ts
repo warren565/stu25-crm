@@ -209,3 +209,44 @@ export async function updateSignWellStatus(rawToken: string, rowId: number, stat
     throw new Error('Baserow update failed (' + response.status + ').')
   }
 }
+
+/**
+ * Baserow field that holds the business name in each table (checked against the
+ * live Baserow schema): Leads 1398836 uses lowercase "business_name"; Bookings
+ * 1398837, Callbacks 1398838 and Call Recordings 1398839 use "Business_Name".
+ */
+export const BUSINESS_FIELD = {
+  leads: 'business_name',
+  bookings: 'Business_Name',
+  callbacks: 'Business_Name',
+  recordings: 'Business_Name',
+} as const
+
+export type BusinessTableId = keyof typeof BUSINESS_FIELD
+
+/** Write a corrected business name to one Baserow row. */
+export async function updateBusinessName(
+  rawToken: string,
+  table: BusinessTableId,
+  rowId: number,
+  business: string,
+): Promise<void> {
+  const token = cleanToken(rawToken)
+  if (!token) throw new Error('No Baserow token.')
+  const url =
+    BASEROW_ORIGIN + '/api/database/rows/table/' + TABLES[table] + '/' + rowId + '/?user_field_names=true'
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: 'PATCH',
+      headers: { Authorization: 'Token ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ [BUSINESS_FIELD[table]]: business }),
+      cache: 'no-store',
+    })
+  } catch {
+    throw new Error('Could not reach Baserow.')
+  }
+  if (!response.ok) {
+    throw new Error('Baserow update failed (' + response.status + ').')
+  }
+}

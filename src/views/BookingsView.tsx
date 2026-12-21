@@ -4,6 +4,7 @@ import { countTestRows, field, isTestRow, matchesQuery, realRows } from '../lib/
 import { isIgnoredBooking, type IgnoredState } from '../lib/ignored'
 import type { BaserowRow } from '../types'
 import { contactNameFor, rowPhone, type ContactMap } from '../lib/contacts'
+import { BusinessNameLine, type BusinessEditHandler, type BusinessOverrides } from '../components/BusinessName'
 import { CallButton, Card, EmptyState, MapButton, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
 
 type Props = {
@@ -13,9 +14,11 @@ type Props = {
   onIgnore: (row: BaserowRow) => void
   onRestore: (row: BaserowRow) => void
   contacts?: ContactMap
+  businessOverrides?: BusinessOverrides
+  onEditBusiness?: BusinessEditHandler
 }
 
-export function BookingsView({ bookings, hideTest = false, ignoredState, onIgnore, onRestore, contacts = {} }: Props) {
+export function BookingsView({ bookings, hideTest = false, ignoredState, onIgnore, onRestore, contacts = {}, businessOverrides = {}, onEditBusiness }: Props) {
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('all')
   const [kind, setKind] = useState('all')
@@ -138,6 +141,13 @@ export function BookingsView({ bookings, hideTest = false, ignoredState, onIgnor
                         field(row, 'Customer_Name', 'customer_name', 'Caller_Name', 'caller_name', 'Business_Name') ||
                         'Unnamed'}
                     </p>
+                    <BusinessNameLine
+                      table="bookings"
+                      row={row}
+                      contacts={contacts}
+                      overrides={businessOverrides}
+                      onEdit={onEditBusiness}
+                    />
                     <p className="text-sm text-zinc-300">{field(row, 'Service_Type', 'service_type')}</p>
                     <p className="text-sm text-zinc-400">{field(row, 'Location', 'location') || 'No location'}</p>
                   </div>
