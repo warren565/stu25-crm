@@ -265,6 +265,10 @@ export function PaymentsView({ token, demo }: Props) {
     </button>
   )
 
+  // Compact, evenly aligned action buttons for the Quick Payment Links slots (iPhone 375–390px).
+  const slotBtn =
+    'inline-flex h-9 min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-center text-xs font-bold leading-none'
+
   const inputCls =
     'min-h-11 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-base text-zinc-100 outline-none placeholder:text-zinc-500 focus:ring-2 focus:ring-emerald-400/40'
 
@@ -322,28 +326,19 @@ export function PaymentsView({ token, demo }: Props) {
       </div>
 
       {/* Quick Payment Links */}
-      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-3">
-        <p className="mb-2 text-xs font-bold uppercase tracking-wide text-zinc-400">Quick Payment Links</p>
-        <div className="grid gap-2 sm:grid-cols-3">
+      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-2.5">
+        <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-zinc-400">Quick Payment Links</p>
+        <div className="grid gap-1.5 sm:grid-cols-3">
           {LINK_SLOTS.map((slot) => {
             const url = links[slot]
             return (
-              <div key={slot} className="rounded-xl border border-zinc-700 bg-zinc-950 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-base font-bold text-white">{'$' + slot + '.00'}</p>
-                    <p className="truncate text-[11px] font-semibold text-zinc-400">{LINK_SLOT_LABELS[slot]}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => startEditSlot(slot)}
-                    className="min-h-9 rounded-lg border border-zinc-700 bg-zinc-900 px-3 text-xs font-semibold text-zinc-200"
-                  >
-                    ✎ Edit
-                  </button>
+              <div key={slot} className="min-w-0 overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950 px-2.5 py-2">
+                <div className="flex min-w-0 items-baseline gap-2">
+                  <p className="shrink-0 text-sm font-bold leading-tight text-white">{'$' + slot + '.00'}</p>
+                  <p className="min-w-0 flex-1 truncate text-[11px] font-semibold text-zinc-400">{LINK_SLOT_LABELS[slot]}</p>
                 </div>
                 {editingSlot === slot ? (
-                  <div className="mt-2 space-y-2">
+                  <div className="mt-1.5 space-y-1.5">
                     <input
                       type="url"
                       inputMode="url"
@@ -353,46 +348,55 @@ export function PaymentsView({ token, demo }: Props) {
                       aria-label={'$' + slot + ' payment link'}
                       className={inputCls}
                     />
-                    <div className="flex gap-2">
-                      <button type="button" onClick={saveSlot} className="min-h-10 flex-1 rounded-lg bg-emerald-500 text-xs font-bold text-zinc-950">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button type="button" onClick={saveSlot} className={slotBtn + ' bg-emerald-500 text-zinc-950'}>
                         Save
                       </button>
                       <button
                         type="button"
                         onClick={() => setEditingSlot(null)}
-                        className="min-h-10 flex-1 rounded-lg border border-zinc-700 bg-zinc-900 text-xs font-semibold text-zinc-200"
+                        className={slotBtn + ' border border-zinc-700 bg-zinc-900 text-zinc-200'}
                       >
                         Cancel
                       </button>
                     </div>
                   </div>
                 ) : url ? (
-                  <div className="mt-2 space-y-2">
-                    <p className="truncate text-xs text-zinc-400">{url}</p>
-                    <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void copySlot(slot)}
-                      className={
-                        'min-h-11 flex-1 rounded-lg text-sm font-bold ' +
-                        (copiedSlot === slot ? 'bg-emerald-400 text-zinc-950' : 'bg-emerald-500 text-zinc-950')
-                      }
-                    >
-                      {copiedSlot === slot ? '✓ Copied!' : copiedSlot === 'fail-' + slot ? 'Copy failed' : 'Copy URL'}
-                    </button>
-                    <a
-                      href={url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={'Open ' + LINK_SLOT_LABELS[slot] + ' payment link'}
-                      className="inline-flex min-h-11 flex-1 items-center justify-center rounded-lg border border-sky-400/50 bg-sky-400/10 text-sm font-bold text-sky-200"
-                    >
-                      Open ↗
-                    </a>
+                  <div className="mt-1 min-w-0 space-y-1.5">
+                    <p className="min-w-0 truncate text-xs text-zinc-500">{url}</p>
+                    <div className="grid grid-cols-3 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void copySlot(slot)}
+                        className={
+                          slotBtn + ' ' +
+                          (copiedSlot === slot ? 'bg-emerald-400 text-zinc-950' : 'bg-emerald-500 text-zinc-950')
+                        }
+                      >
+                        {copiedSlot === slot ? '✓ Copied!' : copiedSlot === 'fail-' + slot ? 'Copy failed' : 'Copy URL'}
+                      </button>
+                      <a
+                        href={url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={'Open ' + LINK_SLOT_LABELS[slot] + ' payment link'}
+                        className={slotBtn + ' border border-sky-400/50 bg-sky-400/10 text-sky-200'}
+                      >
+                        <span>Open</span>
+                        <span aria-hidden="true" className="text-[11px] leading-none">↗</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => startEditSlot(slot)}
+                        className={slotBtn + ' border border-zinc-700 bg-zinc-900 text-zinc-200'}
+                      >
+                        <span aria-hidden="true" className="text-[11px] leading-none">✎</span>
+                        <span>Edit</span>
+                      </button>
                     </div>
                   </div>
                 ) : (
-                  <p className="mt-2 text-xs text-zinc-500">Not linked yet — tap Edit to paste link once approved</p>
+                  <p className="mt-1 text-xs text-zinc-500">Not linked yet — tap Edit to paste link once approved</p>
                 )}
               </div>
             )
