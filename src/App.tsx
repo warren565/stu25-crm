@@ -2,6 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ConnectScreen } from './components/ConnectScreen'
 import { Header } from './components/Header'
 import { TabBar } from './components/TabBar'
+import { EmailView } from './views/EmailView'
+import {
+  EMAIL_STATE_EVENT,
+  fetchEmails,
+  isReadEmail,
+  readEmailState,
+  type EmailItem,
+} from './lib/emails'
+import { CONTACTS_EVENT as CONTACTS_EVENT_FOR_EMAIL } from './lib/contacts'
 import { buildDemoData } from './data/demo'
 import { fetchCrmData, updateBookingStatus, updateBusinessName, updateRecordingName, updateSignWellStatus } from './lib/baserow'
 import {
@@ -96,7 +105,9 @@ export default function App() {
   const [tab, setTab] = useState<TabId>(() => {
     const hash = window.location.hash.replace(/^#/, '').toLowerCase()
     if (hash === 'calls' || hash === 'recordings') return 'recordings'
-    return hash === 'bills' || hash === 'signwell' || hash === 'campaigns' ? (hash as TabId) : 'overview'
+    return hash === 'bills' || hash === 'signwell' || hash === 'campaigns' || hash === 'email'
+      ? (hash as TabId)
+      : 'overview'
   })
   const [hideTest, setHideTest] = useState(readHideTest)
   const [autoRefresh, setAutoRefresh] = useState(readAutoRefresh)
@@ -105,6 +116,8 @@ export default function App() {
   const [ignoredSignWell, setIgnoredSignWell] = useState<IgnoredState>(readIgnoredSignWell)
   const [signWellIgnoreNotice, setSignWellIgnoreNotice] = useState('')
   const [contacts, setContacts] = useState<ContactMap>(readContacts)
+  const [emailItems, setEmailItems] = useState<EmailItem[]>([])
+  const [emailVersion, setEmailVersion] = useState(0)
   // Calls inbox: ids of inbound calls Warren marked "Heard" (localStorage only, never Baserow).
   const [heardCalls, setHeardCalls] = useState<number[]>(readHeardCalls)
   const [contactNotice, setContactNotice] = useState('')
@@ -654,6 +667,37 @@ export default function App() {
     [data.recordings, heardCallSet],
   )
 
+  useEffect(() => {
+    if (!token || demo) return
+    let cancelled = false
+    fetchEmails(token)
+      .then((res) => {
+        if (!cancelled) setEmailItems(res.items)
+      })
+      .catch(() => {
+        // Email badge is optional; the Email tab shows its own error.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [token, demo, lastSync])
+
+  useEffect(() => {
+    const bump = () => setEmailVersion((v) => v + 1)
+    window.addEventListener(EMAIL_STATE_EVENT, bump)
+    window.addEventListener(CONTACTS_EVENT_FOR_EMAIL, bump)
+    return () => {
+      window.removeEventListener(EMAIL_STATE_EVENT, bump)
+      window.removeEventListener(CONTACTS_EVENT_FOR_EMAIL, bump)
+    }
+  }, [])
+
+  const emailUnread = useMemo(() => {
+    void emailVersion
+    const state = readEmailState()
+    return emailItems.filter((item) => !isReadEmail(item, state)).length
+  }, [emailItems, emailVersion])
+
   // Counts always exclude Test rows and ignored bookings, regardless of the Hide Test Rows toggle.
   const realCounts = useMemo<Partial<Record<TabId, number>>>(
     () => ({
@@ -752,7 +796,7 @@ export default function App() {
         }}
         onDisconnect={disconnect}
       />
-      <TabBar active={tab} onChange={setTab} counts={realCounts} signwellPending={signwellPending} />
+      <TabBar active={tab} onChange={setTab} counts={realCounts} signwellPending={signwellPending} emailUnread={emailUnread} />
 
       <main className="safe-bottom mx-auto w-full max-w-6xl px-4 py-4">
         {demo ? (
@@ -835,6 +879,7 @@ export default function App() {
           />
         ) : null}
         {tab === 'bills' ? <BillsView recordings={data.recordings} /> : null}
+        {tab === 'email' ? <EmailView token={token} data={data} demo={demo} /> : null}
         {tab === 'contacts' ? (
           <ContactsView
             contacts={contactList}

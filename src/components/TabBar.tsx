@@ -8,6 +8,7 @@ const TABS: { id: TabId; label: string }[] = [
   { id: 'callbacks', label: 'Callbacks' },
   { id: 'recordings', label: 'Calls' },
   { id: 'campaigns', label: 'Campaigns' },
+  { id: 'email', label: 'Email' },
   { id: 'signwell', label: 'SignWell' },
   { id: 'leads', label: 'Leads' },
   { id: 'contacts', label: 'Contacts' },
@@ -20,6 +21,8 @@ type Props = {
   counts?: Partial<Record<TabId, number>>
   /** SignWell agreements still waiting on a signature (follows the Hide Test Rows toggle). */
   signwellPending?: number
+  /** Unread emails (Email tab badge). */
+  emailUnread?: number
 }
 
 function CountBadge({ count, active }: { count: number | undefined; active: boolean }) {
@@ -54,7 +57,7 @@ function PendingBadge({ count, active }: { count: number | undefined; active: bo
   )
 }
 
-export function TabBar({ active, onChange, counts, signwellPending }: Props) {
+export function TabBar({ active, onChange, counts, signwellPending, emailUnread }: Props) {
   const billsActive = active === BILLS_TAB.id
   const mobileRef = useRef<HTMLDivElement | null>(null)
 
@@ -79,6 +82,7 @@ export function TabBar({ active, onChange, counts, signwellPending }: Props) {
             {tab.label}
             <CountBadge count={counts?.[tab.id]} active={active === tab.id} />
             {tab.id === 'signwell' ? <PendingBadge count={signwellPending} active={active === tab.id} /> : null}
+            {tab.id === 'email' ? <PendingBadge count={emailUnread} active={active === tab.id} /> : null}
           </button>
         ))}
         {/* Bills & Budget sits right after Leads on desktop. */}
@@ -118,6 +122,7 @@ export function TabBar({ active, onChange, counts, signwellPending }: Props) {
               {tab.label}
               <CountBadge count={counts?.[tab.id]} active={active === tab.id} />
               {tab.id === 'signwell' ? <PendingBadge count={signwellPending} active={active === tab.id} /> : null}
+            {tab.id === 'email' ? <PendingBadge count={emailUnread} active={active === tab.id} /> : null}
             </button>
           ))}
           {/* Bills sits at the end of the scrollable row, right after Leads (and Contacts once added). */}
