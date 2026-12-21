@@ -9,12 +9,13 @@ import {
   pacificDateKey,
   startOfWeekSunday,
 } from '../lib/dates'
-import { field, isTestRow } from '../lib/fields'
+import { countTestRows, field, isTestRow, realRows } from '../lib/fields'
 import type { BaserowRow, CalendarRange } from '../types'
 import { CallButton, Card, EmptyState, MapButton, StatusBadge, TestBadge, ToggleChip } from '../components/ui'
 
 type Props = {
   bookings: BaserowRow[]
+  hideTest?: boolean
 }
 
 const RANGES: { id: CalendarRange; label: string }[] = [
@@ -37,19 +38,26 @@ function inRange(dateKey: string, range: CalendarRange, today: string): boolean 
   return true
 }
 
-export function CalendarView({ bookings }: Props) {
+export function CalendarView({ bookings, hideTest = false }: Props) {
   const today = pacificDateKey()
   const [range, setRange] = useState<CalendarRange>('today')
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
 
-  const sorted = useMemo(() => [...bookings].sort(compareBookings), [bookings])
+  // Hide Test Rows only controls whether Test bookings are listed; counts never include them.
+  const sorted = useMemo(
+    () => [...bookings].filter((row) => !(hideTest && isTestRow(row))).sort(compareBookings),
+    [bookings, hideTest],
+  )
 
   const upcomingDates = useMemo(() => {
-    const counts = new Map<string, number>()
+    const counts = new Map<string, { real: number; test: number }>()
     for (const row of sorted) {
       const key = bookingDateKey(row)
       if (!key || key < today) continue
-      counts.set(key, (counts.get(key) ?? 0) + 1)
+      const entry = counts.get(key) ?? { real: 0, test: 0 }
+      if (isTestRow(row)) entry.test += 1
+      else entry.real += 1
+      counts.set(key, entry)
     }
     return [...counts.entries()].sort(([a], [b]) => a.localeCompare(b))
   }, [sorted, today])
@@ -59,6 +67,8 @@ export function CalendarView({ bookings }: Props) {
     if (selectedDate) return key === selectedDate
     return inRange(key, range, today)
   })
+  const visibleReal = realRows(visible).length
+  const visibleTest = countTestRows(visible)
 
   const heading = selectedDate
     ? formatLongDate(selectedDate)
@@ -106,14 +116,21 @@ export function CalendarView({ bookings }: Props) {
                 }`}
               >
                 <p className="text-xs text-zinc-400">{formatDisplayDate(date)}</p>
-                <p className="text-sm font-semibold text-white">{count} booked</p>
+                <p className="text-sm font-semibold text-white">{count.real} booked</p>
+                {count.test > 0 ? <p className="text-[11px] text-amber-200/80">+{count.test} test</p> : null}
               </button>
             ))
           )}
         </div>
       </div>
 
-      <h3 className="text-lg font-semibold text-white">{heading}</h3>
+      <div>
+        <h3 className="text-lg font-semibold text-white">{heading}</h3>
+        <p className="text-sm text-zinc-400">
+          {visibleReal} booked
+          {visibleTest > 0 ? ' \u00b7 ' + visibleTest + ' test shown, not counted' : ''}
+        </p>
+      </div>
 
       {visible.length === 0 ? (
         <EmptyState title="No appointments in this view" detail="Try another day or range." />

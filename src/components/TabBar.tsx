@@ -13,9 +13,25 @@ const TABS: { id: TabId; label: string }[] = [
 type Props = {
   active: TabId
   onChange: (tab: TabId) => void
+  /** Real (non-Test) row counts per tab. */
+  counts?: Partial<Record<TabId, number>>
 }
 
-export function TabBar({ active, onChange }: Props) {
+function CountBadge({ count, active }: { count: number | undefined; active: boolean }) {
+  if (count == null) return null
+  return (
+    <span
+      className={
+        'ml-1.5 inline-flex min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-bold ' +
+        (active ? 'bg-zinc-950/15 text-inherit' : 'bg-zinc-800 text-zinc-300')
+      }
+    >
+      {count}
+    </span>
+  )
+}
+
+export function TabBar({ active, onChange, counts }: Props) {
   return (
     <>
       <nav className="mx-auto hidden w-full max-w-6xl gap-2 overflow-x-auto px-4 py-3 md:flex">
@@ -29,6 +45,7 @@ export function TabBar({ active, onChange }: Props) {
             }`}
           >
             {tab.label}
+            <CountBadge count={counts?.[tab.id]} active={active === tab.id} />
           </button>
         ))}
       </nav>
@@ -45,6 +62,7 @@ export function TabBar({ active, onChange }: Props) {
               }`}
             >
               {tab.label}
+            <CountBadge count={counts?.[tab.id]} active={active === tab.id} />
             </button>
           ))}
         </div>

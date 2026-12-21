@@ -157,3 +157,13 @@ export function ToggleChip({
 export function Card({ children }: { children: ReactNode }) {
   return <article className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4 shadow-sm">{children}</article>
 }
+
+/** Small muted note under a count: "3 test excluded". Renders nothing when count is 0. */
+export function TestExcludedNote({ count, hidden = false }: { count: number; hidden?: boolean }) {
+  if (count <= 0) return null
+  return (
+    <span className="block text-[11px] font-medium text-zinc-500">
+      {count} test {hidden ? 'hidden' : 'excluded'}
+    </span>
+  )
+}

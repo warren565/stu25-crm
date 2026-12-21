@@ -1,14 +1,15 @@
 import { useMemo, useState } from 'react'
 import { bookingDateKey, bookingTimeLabel, compareBookings, formatDisplayDate } from '../lib/dates'
-import { field, isTestRow, matchesQuery } from '../lib/fields'
+import { countTestRows, field, isTestRow, matchesQuery, realRows } from '../lib/fields'
 import type { BaserowRow } from '../types'
-import { CallButton, Card, EmptyState, MapButton, SearchField, SelectField, StatusBadge, TestBadge } from '../components/ui'
+import { CallButton, Card, EmptyState, MapButton, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
 
 type Props = {
   bookings: BaserowRow[]
+  hideTest?: boolean
 }
 
-export function BookingsView({ bookings }: Props) {
+export function BookingsView({ bookings, hideTest = false }: Props) {
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('all')
   const [kind, setKind] = useState('all')
@@ -17,10 +18,14 @@ export function BookingsView({ bookings }: Props) {
     return [...new Set(bookings.map((row) => field(row, 'Status', 'status')).filter(Boolean))].sort()
   }, [bookings])
 
+  const testCount = countTestRows(bookings)
+  const realCount = realRows(bookings).length
+
   const visible = useMemo(() => {
     return [...bookings]
       .sort(compareBookings)
       .filter((row) => {
+        if (hideTest && isTestRow(row)) return false
         if (status !== 'all' && field(row, 'Status', 'status') !== status) return false
         if (kind === 'test' && !isTestRow(row)) return false
         if (kind === 'real' && isTestRow(row)) return false
@@ -36,11 +41,16 @@ export function BookingsView({ bookings }: Props) {
           query,
         )
       })
-  }, [bookings, kind, query, status])
+  }, [bookings, hideTest, kind, query, status])
 
   return (
     <section className="space-y-4">
-      <h2 className="text-xl font-semibold text-white">Bookings</h2>
+      <div>
+        <h2 className="text-xl font-semibold text-white">
+          Bookings <span className="text-base font-medium text-zinc-400">({realCount} real)</span>
+        </h2>
+        <TestExcludedNote count={testCount} hidden={hideTest} />
+      </div>
       <SearchField value={query} onChange={setQuery} placeholder="Search name, phone, service, location" />
       <div className="flex flex-col gap-3 sm:flex-row">
         <SelectField label="Status" value={status} onChange={setStatus}>

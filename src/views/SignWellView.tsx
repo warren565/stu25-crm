@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
 import { formatTimestamp } from '../lib/dates'
-import { field, isTestRow, matchesQuery } from '../lib/fields'
+import { countTestRows, field, isTestRow, matchesQuery, realRows } from '../lib/fields'
 import type { BaserowRow } from '../types'
-import { Card, EmptyState, SearchField, StatusBadge, TestBadge } from '../components/ui'
+import { Card, EmptyState, SearchField, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
 
 type Props = {
   documents: BaserowRow[]
+  hideTest?: boolean
 }
 
 function formatAmount(raw: string): string {
@@ -15,11 +16,12 @@ function formatAmount(raw: string): string {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(amount)
 }
 
-export function SignWellView({ documents }: Props) {
+export function SignWellView({ documents, hideTest = false }: Props) {
   const [query, setQuery] = useState('')
 
   const visible = useMemo(() => {
     return documents.filter((row) =>
+      !(hideTest && isTestRow(row)) &&
       matchesQuery(
         [
           field(row, 'Title', 'title'),
@@ -31,11 +33,17 @@ export function SignWellView({ documents }: Props) {
         query,
       ),
     )
-  }, [documents, query])
+  }, [documents, hideTest, query])
 
   return (
     <section className="space-y-4">
-      <h2 className="text-xl font-semibold text-white">SignWell Documents</h2>
+      <div>
+        <h2 className="text-xl font-semibold text-white">
+          SignWell Documents{' '}
+          <span className="text-base font-medium text-zinc-400">({realRows(documents).length} real)</span>
+        </h2>
+        <TestExcludedNote count={countTestRows(documents)} hidden={hideTest} />
+      </div>
       <SearchField value={query} onChange={setQuery} placeholder="Search title, recipient, or status" />
 
       {visible.length === 0 ? (

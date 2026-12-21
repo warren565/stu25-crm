@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { field, hasValue, matchesQuery } from '../lib/fields'
+import { field, hasInstagram, hasWebsite as rowHasWebsite, leadInstagram, leadWebsite, matchesQuery } from '../lib/fields'
 import { instagramHref, websiteHref } from '../lib/links'
 import type { BaserowRow } from '../types'
 import { CallButton, Card, EmptyState, SearchField, SelectField, StatusBadge, ToggleChip } from '../components/ui'
@@ -29,8 +29,8 @@ export function LeadsView({ leads }: Props) {
   const filtered = useMemo(() => {
     return leads.filter((row) => {
       if (category !== 'all' && field(row, 'category', 'Category') !== category) return false
-      if (hasWebsite && !hasValue(row, 'Website', 'website')) return false
-      if (hasIg && !hasValue(row, 'IG_Handle', 'Instagram', 'ig_handle', 'instagram')) return false
+      if (hasWebsite && !rowHasWebsite(row)) return false
+      if (hasIg && !hasInstagram(row)) return false
       return matchesQuery(
         [
           leadName(row),
@@ -103,8 +103,8 @@ export function LeadsView({ leads }: Props) {
       ) : (
         <div className="space-y-3">
           {pageRows.map((row) => {
-            const website = websiteHref(field(row, 'Website', 'website'))
-            const instagram = instagramHref(field(row, 'IG_Handle', 'Instagram', 'instagram'))
+            const website = websiteHref(leadWebsite(row))
+            const instagram = instagramHref(leadInstagram(row))
             return (
               <Card key={row.id}>
                 <button type="button" onClick={() => setSelected(row)} className="w-full text-left">
@@ -196,12 +196,12 @@ export function LeadsView({ leads }: Props) {
               </div>
               <div>
                 <dt className="text-zinc-500">Website</dt>
-                <dd className="break-all text-zinc-100">{field(selected, 'Website', 'website') || '—'}</dd>
+                <dd className="break-all text-zinc-100">{leadWebsite(selected) || '—'}</dd>
               </div>
               <div>
                 <dt className="text-zinc-500">Instagram</dt>
                 <dd className="text-zinc-100">
-                  {field(selected, 'IG_Handle', 'Instagram', 'instagram') || '—'}
+                  {leadInstagram(selected) || '—'}
                 </dd>
               </div>
               <div>

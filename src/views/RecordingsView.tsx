@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
 import { formatDuration, formatTimestamp } from '../lib/dates'
-import { field, isTestRow, matchesQuery } from '../lib/fields'
+import { countTestRows, field, isTestRow, matchesQuery, realRows } from '../lib/fields'
 import type { BaserowRow } from '../types'
-import { CallButton, Card, EmptyState, SearchField, SelectField, StatusBadge, TestBadge } from '../components/ui'
+import { CallButton, Card, EmptyState, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
 
 type Props = {
   recordings: BaserowRow[]
+  hideTest?: boolean
 }
 
 const AGENTS = ['War', 'Michelle', 'Kelly']
@@ -53,13 +54,90 @@ export function recordingSource(row: BaserowRow): RecordingSource {
   return { kind: 'none' }
 }
 
-export function RecordingsView({ recordings }: Props) {
+function RecordingRowActions({ row, source }: { row: BaserowRow; source: RecordingSource }) {
+  const [open, setOpen] = useState(false)
+  const playable = source.kind === 'audio' || source.kind === 'drive'
+  return (
+    <>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <CallButton phone={field(row, 'Phone', 'phone', 'Caller_Phone', 'caller_phone')} />
+        {playable ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={'recording-player-' + row.id}
+            onClick={() => setOpen((value) => !value)}
+            className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-emerald-500 px-4 text-sm font-semibold text-zinc-950"
+          >
+            <span aria-hidden="true">{open ? '\u25a0' : '\u25b6'}</span>
+            {open ? 'Hide Player' : 'Play Recording'}
+          </button>
+        ) : null}
+        {source.kind === 'drive' ? (
+          <a
+            href={source.open}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex min-h-11 items-center rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 text-sm font-semibold text-sky-200"
+          >
+            Open in Drive
+          </a>
+        ) : source.kind === 'audio' || source.kind === 'link' ? (
+          <a
+            href={source.open}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex min-h-11 items-center rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 text-sm font-semibold text-sky-200"
+          >
+            Open recording
+          </a>
+        ) : source.kind === 'local' ? (
+          <span className="inline-flex min-h-11 items-center text-sm text-zinc-500">
+            Stored on the Stu 25 computer only (no web link yet)
+          </span>
+        ) : (
+          <span className="inline-flex min-h-11 items-center text-sm text-zinc-500">No recording URL</span>
+        )}
+      </div>
+      {open && source.kind === 'audio' ? (
+        <audio
+          id={'recording-player-' + row.id}
+          controls
+          autoPlay
+          playsInline
+          preload="auto"
+          src={source.src}
+          className="mt-3 w-full"
+          // iOS Safari: make sure inline playback is allowed.
+          {...({ 'webkit-playsinline': 'true' } as Record<string, string>)}
+        >
+          Your browser cannot play this audio.{' '}
+          <a href={source.open} target="_blank" rel="noreferrer">
+            Open recording
+          </a>
+        </audio>
+      ) : null}
+      {open && source.kind === 'drive' ? (
+        <iframe
+          id={'recording-player-' + row.id}
+          title="Call recording"
+          src={source.src}
+          allow="autoplay; encrypted-media"
+          className="mt-3 h-24 w-full rounded-xl border border-zinc-800 bg-zinc-900 sm:h-28"
+        />
+      ) : null}
+    </>
+  )
+}
+
+export function RecordingsView({ recordings, hideTest = false }: Props) {
   const [query, setQuery] = useState('')
   const [agent, setAgent] = useState('all')
   const [kind, setKind] = useState('all')
 
   const visible = useMemo(() => {
     return recordings.filter((row) => {
+      if (hideTest && isTestRow(row)) return false
       const rowAgent = field(row, 'Agent', 'agent')
       if (agent !== 'all' && rowAgent.toLowerCase() !== agent.toLowerCase()) return false
       if (kind === 'test' && !isTestRow(row)) return false
@@ -75,11 +153,17 @@ export function RecordingsView({ recordings }: Props) {
         query,
       )
     })
-  }, [agent, kind, query, recordings])
+  }, [agent, hideTest, kind, query, recordings])
 
   return (
     <section className="space-y-4">
-      <h2 className="text-xl font-semibold text-white">Call Recordings</h2>
+      <div>
+        <h2 className="text-xl font-semibold text-white">
+          Call Recordings{' '}
+          <span className="text-base font-medium text-zinc-400">({realRows(recordings).length} real)</span>
+        </h2>
+        <TestExcludedNote count={countTestRows(recordings)} hidden={hideTest} />
+      </div>
       <SearchField value={query} onChange={setQuery} placeholder="Search business, phone, agent, summary" />
       <div className="flex flex-col gap-3 sm:flex-row">
         <SelectField label="Agent" value={agent} onChange={setAgent}>
@@ -122,48 +206,7 @@ export function RecordingsView({ recordings }: Props) {
                   </div>
                 </div>
                 <p className="mt-3 text-sm leading-6 text-zinc-200">{field(row, 'Summary', 'summary', 'Notes', 'notes') || 'No summary'}</p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <CallButton phone={field(row, 'Phone', 'phone', 'Caller_Phone', 'caller_phone')} />
-                  {source.kind === 'audio' || source.kind === 'drive' || source.kind === 'link' ? (
-                    <a
-                      href={source.open}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex min-h-11 items-center rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 text-sm font-semibold text-sky-200"
-                    >
-                      Open recording
-                    </a>
-                  ) : source.kind === 'local' ? (
-                    <span className="inline-flex min-h-11 items-center text-sm text-zinc-500">
-                      Stored on the Stu 25 computer only (no web link yet)
-                    </span>
-                  ) : (
-                    <span className="inline-flex min-h-11 items-center text-sm text-zinc-500">No recording URL</span>
-                  )}
-                </div>
-                {source.kind === 'audio' ? (
-                  <audio
-                    controls
-                    playsInline
-                    preload="none"
-                    src={source.src}
-                    className="mt-3 w-full"
-                  >
-                    Your browser cannot play this audio.{' '}
-                    <a href={source.open} target="_blank" rel="noreferrer">
-                      Open recording
-                    </a>
-                  </audio>
-                ) : null}
-                {source.kind === 'drive' ? (
-                  <iframe
-                    title="Call recording"
-                    src={source.src}
-                    allow="autoplay"
-                    loading="lazy"
-                    className="mt-3 h-20 w-full rounded-xl border border-zinc-800 bg-zinc-900"
-                  />
-                ) : null}
+                <RecordingRowActions row={row} source={source} />
               </Card>
             )
           })}

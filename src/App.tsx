@@ -5,7 +5,7 @@ import { TabBar } from './components/TabBar'
 import { buildDemoData } from './data/demo'
 import { fetchCrmData } from './lib/baserow'
 import { formatPacificStamp } from './lib/dates'
-import { isTestRow } from './lib/fields'
+import { countTestRows, isTestRow } from './lib/fields'
 import {
   clearToken,
   consumeHashToken,
@@ -98,6 +98,19 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHashChange)
   }, [])
 
+  // Counts always exclude Test rows, regardless of the Hide Test Rows toggle.
+  const realCounts = useMemo<Partial<Record<TabId, number>>>(
+    () => ({
+      calendar: data.bookings.length - countTestRows(data.bookings),
+      bookings: data.bookings.length - countTestRows(data.bookings),
+      callbacks: data.callbacks.length - countTestRows(data.callbacks),
+      recordings: data.recordings.length - countTestRows(data.recordings),
+      signwell: data.documents.length - countTestRows(data.documents),
+      leads: data.leads.length,
+    }),
+    [data],
+  )
+
   const visible = useMemo(() => {
     if (!hideTest) return data
     return {
@@ -171,7 +184,7 @@ export default function App() {
         }}
         onDisconnect={disconnect}
       />
-      <TabBar active={tab} onChange={setTab} />
+      <TabBar active={tab} onChange={setTab} counts={realCounts} />
 
       <main className="safe-bottom mx-auto w-full max-w-6xl px-4 py-4">
         {demo ? (
@@ -189,13 +202,13 @@ export default function App() {
         ) : null}
 
         {tab === 'overview' ? (
-          <Overview data={visible} hideTest={hideTest} onOpenCalendar={() => setTab('calendar')} />
+          <Overview data={data} hideTest={hideTest} onOpenCalendar={() => setTab('calendar')} />
         ) : null}
-        {tab === 'calendar' ? <CalendarView bookings={visible.bookings} /> : null}
-        {tab === 'bookings' ? <BookingsView bookings={visible.bookings} /> : null}
-        {tab === 'callbacks' ? <CallbacksView callbacks={visible.callbacks} /> : null}
-        {tab === 'recordings' ? <RecordingsView recordings={visible.recordings} /> : null}
-        {tab === 'signwell' ? <SignWellView documents={visible.documents} /> : null}
+        {tab === 'calendar' ? <CalendarView bookings={data.bookings} hideTest={hideTest} /> : null}
+        {tab === 'bookings' ? <BookingsView bookings={data.bookings} hideTest={hideTest} /> : null}
+        {tab === 'callbacks' ? <CallbacksView callbacks={data.callbacks} hideTest={hideTest} /> : null}
+        {tab === 'recordings' ? <RecordingsView recordings={data.recordings} hideTest={hideTest} /> : null}
+        {tab === 'signwell' ? <SignWellView documents={data.documents} hideTest={hideTest} /> : null}
         {tab === 'leads' ? <LeadsView leads={visible.leads} /> : null}
       </main>
     </div>

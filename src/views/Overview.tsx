@@ -1,7 +1,7 @@
 import { bookingDateKey, bookingTimeLabel, compareBookings, formatLongDate, pacificDateKey } from '../lib/dates'
-import { field, hasValue, isTestRow } from '../lib/fields'
+import { countTestRows, field, hasInstagram, hasWebsite, isTestRow, realRows } from '../lib/fields'
 import type { BaserowRow, CrmData } from '../types'
-import { CallButton, Card, EmptyState, MapButton, StatusBadge, TestBadge } from '../components/ui'
+import { CallButton, Card, EmptyState, MapButton, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
 
 type Props = {
   data: CrmData
@@ -9,28 +9,37 @@ type Props = {
   onOpenCalendar: () => void
 }
 
-function Kpi({ label, value }: { label: string; value: number | string }) {
+function Kpi({ label, value, testExcluded = 0 }: { label: string; value: number | string; testExcluded?: number }) {
   return (
     <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
       <p className="text-xs font-medium uppercase tracking-wide text-zinc-400">{label}</p>
       <p className="mt-2 text-2xl font-semibold text-white">{value}</p>
+      <TestExcludedNote count={testExcluded} />
     </div>
   )
 }
 
-function visibleOps(rows: BaserowRow[], hideTest: boolean): BaserowRow[] {
-  return hideTest ? rows.filter((row) => !isTestRow(row)) : rows
+function listRows(rows: BaserowRow[], hideTest: boolean): BaserowRow[] {
+  return hideTest ? realRows(rows) : rows
 }
 
 export function Overview({ data, hideTest, onOpenCalendar }: Props) {
   const today = pacificDateKey()
-  const bookings = visibleOps(data.bookings, hideTest)
-  const callbacks = visibleOps(data.callbacks, hideTest)
-  const recordings = visibleOps(data.recordings, hideTest)
-  const documents = visibleOps(data.documents, hideTest)
-  const todays = bookings.filter((row) => bookingDateKey(row) === today).sort(compareBookings)
-  const withWebsite = data.leads.filter((row) => hasValue(row, 'Website', 'website')).length
-  const withIg = data.leads.filter((row) => hasValue(row, 'IG_Handle', 'Instagram', 'ig_handle', 'instagram')).length
+  // KPIs always count real (non-Test) rows only, even when Hide Test Rows is off.
+  const bookings = realRows(data.bookings)
+  const callbacks = realRows(data.callbacks)
+  const recordings = realRows(data.recordings)
+  const documents = realRows(data.documents)
+  const testBookings = countTestRows(data.bookings)
+  const testCallbacks = countTestRows(data.callbacks)
+  const testRecordings = countTestRows(data.recordings)
+  const testDocuments = countTestRows(data.documents)
+  const todaysAll = data.bookings.filter((row) => bookingDateKey(row) === today).sort(compareBookings)
+  const todays = listRows(todaysAll, hideTest)
+  const todaysReal = realRows(todaysAll).length
+  const todaysTest = countTestRows(todaysAll)
+  const withWebsite = data.leads.filter((row) => hasWebsite(row)).length
+  const withIg = data.leads.filter((row) => hasInstagram(row)).length
 
   return (
     <section className="space-y-5">
@@ -43,15 +52,22 @@ export function Overview({ data, hideTest, onOpenCalendar }: Props) {
         <Kpi label="Total Leads" value={data.leads.length} />
         <Kpi label="Leads w/ Website" value={withWebsite} />
         <Kpi label="Leads w/ Instagram" value={withIg} />
-        <Kpi label="Bookings" value={bookings.length} />
-        <Kpi label="Callbacks" value={callbacks.length} />
-        <Kpi label="Call Recordings" value={recordings.length} />
-        <Kpi label="SignWell Documents" value={documents.length} />
-        <Kpi label="Today's Appointments" value={todays.length} />
+        <Kpi label="Bookings" value={bookings.length} testExcluded={testBookings} />
+        <Kpi label="Callbacks" value={callbacks.length} testExcluded={testCallbacks} />
+        <Kpi label="Call Recordings" value={recordings.length} testExcluded={testRecordings} />
+        <Kpi label="SignWell Documents" value={documents.length} testExcluded={testDocuments} />
+        <Kpi label="Today's Appointments" value={todaysReal} testExcluded={todaysTest} />
       </div>
 
       <div className="flex items-center justify-between gap-3">
-        <h3 className="text-lg font-semibold text-white">Today's Schedule</h3>
+        <div>
+          <h3 className="text-lg font-semibold text-white">Today's Schedule</h3>
+          <p className="text-xs text-zinc-500">
+            {todaysReal} booked
+            {todaysTest > 0 && !hideTest ? ' \u00b7 ' + todaysTest + ' test shown, not counted' : ''}
+            {todaysTest > 0 && hideTest ? ' \u00b7 ' + todaysTest + ' test hidden' : ''}
+          </p>
+        </div>
         <button
           type="button"
           onClick={onOpenCalendar}
@@ -62,7 +78,14 @@ export function Overview({ data, hideTest, onOpenCalendar }: Props) {
       </div>
 
       {todays.length === 0 ? (
-        <EmptyState title="No appointments today" detail="Today's Pacific Time bookings will show up here." />
+        <EmptyState
+          title="No appointments today"
+          detail={
+            todaysTest > 0 && hideTest
+              ? todaysTest + ' test booking' + (todaysTest === 1 ? '' : 's') + ' hidden (Hide Test Rows is on).'
+              : "Today's Pacific Time bookings will show up here."
+          }
+        />
       ) : (
         <div className="space-y-3">
           {todays.map((row) => (

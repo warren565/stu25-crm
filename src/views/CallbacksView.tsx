@@ -1,19 +1,21 @@
 import { useMemo, useState } from 'react'
 import { formatTimestamp } from '../lib/dates'
-import { field, isTestRow, matchesQuery } from '../lib/fields'
+import { countTestRows, field, isTestRow, matchesQuery, realRows } from '../lib/fields'
 import type { BaserowRow } from '../types'
-import { CallButton, Card, EmptyState, SearchField, SelectField, StatusBadge, TestBadge, UrgencyBadge } from '../components/ui'
+import { CallButton, Card, EmptyState, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote, UrgencyBadge } from '../components/ui'
 
 type Props = {
   callbacks: BaserowRow[]
+  hideTest?: boolean
 }
 
-export function CallbacksView({ callbacks }: Props) {
+export function CallbacksView({ callbacks, hideTest = false }: Props) {
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('all')
 
   const visible = useMemo(() => {
     return callbacks.filter((row) => {
+      if (hideTest && isTestRow(row)) return false
       if (kind === 'test' && !isTestRow(row)) return false
       if (kind === 'real' && isTestRow(row)) return false
       return matchesQuery(
@@ -27,11 +29,16 @@ export function CallbacksView({ callbacks }: Props) {
         query,
       )
     })
-  }, [callbacks, kind, query])
+  }, [callbacks, hideTest, kind, query])
 
   return (
     <section className="space-y-4">
-      <h2 className="text-xl font-semibold text-white">Callbacks</h2>
+      <div>
+        <h2 className="text-xl font-semibold text-white">
+          Callbacks <span className="text-base font-medium text-zinc-400">({realRows(callbacks).length} real)</span>
+        </h2>
+        <TestExcludedNote count={countTestRows(callbacks)} hidden={hideTest} />
+      </div>
       <SearchField value={query} onChange={setQuery} placeholder="Search caller, phone, or message" />
       <SelectField label="Test / Real" value={kind} onChange={setKind}>
         <option value="all">All rows</option>
