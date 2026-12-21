@@ -260,7 +260,7 @@ export type ContactExtras = {
   }[]
 }
 
-export type ContactSourceName = 'Customers' | 'Texts' | 'Bookings' | 'Callbacks' | 'Calls' | 'Emails' | 'SignWell' | 'Leads'
+export type ContactSourceName = 'Customers' | 'Texts' | 'Bookings' | 'Callbacks' | 'Calls' | 'Emails' | 'SignWell' | 'Invoices'
 
 type Seen = {
   key: string
@@ -279,9 +279,11 @@ const WARREN_EMAILS = /^(warren@|noreply|no-reply|donotreply)/i
 
 /**
  * Build the Contacts list: the unified source of truth for every person/business in the CRM.
- * Pulls saved contacts plus every named or active contact from Texts, Bookings, Callbacks,
- * Calls, Emails, SignWell Documents and Leads, merged by normalized phone (or email when a
- * row has no phone). Test contacts are never dropped: they are flagged isTest and shown
+ * Includes only people Warren entered manually (+ Add Contact) plus people/businesses he has
+ * actually interacted with: Texts, Bookings, Callbacks, Calls (AI phone calls), Emails,
+ * SignWell Documents, Customers and Invoices, merged by normalized phone (or email when a
+ * row has no phone). Cold Las Vegas Leads are never added as Contacts; a lead only fills in
+ * a missing business name or email for a contact that already qualified. Test contacts are never dropped: they are flagged isTest and shown
  * with a Test badge. A name Warren saved/edited on the contact always wins over row names,
  * so stale names never come back.
  */
@@ -432,17 +434,25 @@ export function buildContacts(
       timeRaw: field(row, 'Sent_At', 'sent_at'),
     })
   }
-  for (const row of data.leads) {
+  // Invoices (1399625): a billed client is a real contact.
+  for (const row of data.invoices ?? []) {
+    const iName = field(row, 'Customer Name')
+    const iBiz = field(row, 'Business Name')
+    const iPhone = field(row, 'Customer Phone')
+    const iEmail = field(row, 'Customer Email')
+    if (!iName && !iBiz && !iPhone && !iEmail) continue
     collect({
-      phoneRaw: field(row, 'phone_e164', 'phone', 'Phone'),
-      email: field(row, 'email'),
-      person: field(row, 'owner_in_charge'),
-      business: field(row, 'business_name', 'Business_Name'),
-      source: 'Leads',
+      phoneRaw: iPhone,
+      email: iEmail,
+      person: iName,
+      business: iBiz,
+      source: 'Invoices',
       test: isTestRow(row),
-      timeRaw: '',
+      timeRaw: field(row, 'Created At'),
     })
   }
+  // Las Vegas Leads (1398836) are cold prospects: they never create a Contact on their own.
+  // They are only used below as a read-only lookup to fill in missing business / email.
 
   const map = new Map<string, DerivedContact>()
   const ensure = (key: string, phoneRaw: string): DerivedContact => {
@@ -498,7 +508,8 @@ export function buildContacts(
     const business = sorted.find((i) => i.business)?.business ?? ''
     // Only surface a contact that is named, or active in a conversation (texts, bookings,
     // callbacks, calls, emails, SignWell). Bare lead rows with no name are skipped.
-    const active = items.some((i) => i.source !== 'Leads')
+    // Every remaining source is a real interaction (leads are no longer collected).
+    const active = items.length > 0
     if (!person && !business && !active) continue
     const entry = ensure(key, sorted.find((i) => i.phoneRaw)?.phoneRaw ?? '')
     entry.email = sorted.find((i) => i.email)?.email ?? ''
@@ -524,7 +535,29 @@ export function buildContacts(
     }
   }
 
-  const sourceOrder: ContactSourceName[] = ['Customers', 'Texts', 'Bookings', 'Callbacks', 'Calls', 'Emails', 'SignWell', 'Leads']
+  // Read-only lead enrichment: fill a blank business / email from a matching lead row.
+  const leadByPhone = new Map<string, { business: string; email: string }>()
+  const leadByEmail = new Map<string, { business: string; email: string }>()
+  for (const row of data.leads) {
+    const business = field(row, 'business_name', 'Business_Name')
+    const email = normalizeEmail(field(row, 'email'))
+    const phone = normalizePhone(field(row, 'phone_e164', 'phone', 'Phone'))
+    const info = { business: !isGenericName(business) ? business.trim() : '', email }
+    if (phone && !leadByPhone.has(phone)) leadByPhone.set(phone, info)
+    if (email && !leadByEmail.has(email)) leadByEmail.set(email, info)
+  }
+  for (const [key, entry] of map) {
+    const lead =
+      leadByPhone.get(key) ??
+      (entry.email ? leadByEmail.get(entry.email) : undefined) ??
+      (key.startsWith('email:') ? leadByEmail.get(key.slice(6)) : undefined)
+    if (!lead) continue
+    if (!entry.business && lead.business && lead.business !== entry.name) entry.business = lead.business
+    if (!entry.email && lead.email) entry.email = lead.email
+    if (!entry.name && !tombstoned(key) && entry.business) entry.name = entry.business
+  }
+
+  const sourceOrder: ContactSourceName[] = ['Customers', 'Texts', 'Bookings', 'Callbacks', 'Calls', 'Emails', 'SignWell', 'Invoices']
   for (const entry of map.values()) {
     entry.sources.sort((a, b) => sourceOrder.indexOf(a as ContactSourceName) - sourceOrder.indexOf(b as ContactSourceName))
   }

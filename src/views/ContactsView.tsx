@@ -115,7 +115,7 @@ export function ContactsView({ contacts, onSave, onDelete, savedContacts = {}, b
             Contacts <span className="text-base font-medium text-zinc-400">({contacts.length})</span>
           </h2>
           <p className="text-xs text-zinc-500">
-            Every contact from Texts, Bookings, Callbacks, Calls, Emails, SignWell and Leads, merged by phone. Saved names show everywhere for the same number. Double-click a name (or tap {'\u270e'}) to rename.
+            People you added with + Add Contact, plus everyone you talked to on the phone (AI calls, bookings, callbacks) or reached by text, email, contract or invoice, merged by phone. Cold leads are not listed here. Saved names show everywhere for the same number. Double-click a name (or tap {'\u270e'}) to rename.
           </p>
         </div>
         <button
@@ -155,7 +155,7 @@ export function ContactsView({ contacts, onSave, onDelete, savedContacts = {}, b
       ) : (
         <div className="space-y-3">
           {visible.map((c) => {
-            const phone = c.phoneRaw || (c.phone.startsWith('name:') ? '' : c.phone)
+            const phone = c.phoneRaw || (/^(name|email):/.test(c.phone) ? '' : c.phone)
             const tel = telHref(phone)
             const sms = canText(phone)
             const editing = editingKey === c.phone
@@ -175,7 +175,7 @@ export function ContactsView({ contacts, onSave, onDelete, savedContacts = {}, b
                 ) : (
                   <>
                     <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
+                      <div className="min-w-0 [overflow-wrap:anywhere]">
                         <p className="text-base font-semibold text-white">
                           <EditableName
                             value={c.name}
@@ -205,7 +205,13 @@ export function ContactsView({ contacts, onSave, onDelete, savedContacts = {}, b
                             </p>
                           )
                         })()}
-                        {phone ? <p className="text-sm text-zinc-400">{formatPhone(phone)}</p> : <p className="text-sm text-zinc-500">No phone</p>}
+                        {phone ? (
+                          <p className="text-sm text-zinc-400">{formatPhone(phone)}</p>
+                        ) : c.phone.startsWith('email:') ? (
+                          <p className="text-sm text-zinc-400">{c.email || c.phone.slice(6)}</p>
+                        ) : (
+                          <p className="text-sm text-zinc-500">No phone</p>
+                        )}
                       </div>
                       <div className="flex flex-col items-end gap-1">
                         {c.saved ? (
