@@ -154,8 +154,8 @@ export function ToggleChip({
   )
 }
 
-export function Card({ children }: { children: ReactNode }) {
-  return <article className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4 shadow-sm">{children}</article>
+export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
+  return <article className={`rounded-2xl border border-zinc-800 bg-zinc-900 p-4 shadow-sm ${className}`}>{children}</article>
 }
 
 /** Small muted note under a count: "3 test excluded". Renders nothing when count is 0. */

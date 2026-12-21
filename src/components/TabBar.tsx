@@ -15,6 +15,8 @@ type Props = {
   onChange: (tab: TabId) => void
   /** Real (non-Test) row counts per tab. */
   counts?: Partial<Record<TabId, number>>
+  /** SignWell agreements still waiting on a signature (follows the Hide Test Rows toggle). */
+  signwellPending?: number
 }
 
 function CountBadge({ count, active }: { count: number | undefined; active: boolean }) {
@@ -33,7 +35,23 @@ function CountBadge({ count, active }: { count: number | undefined; active: bool
 
 const BILLS_TAB = { id: 'bills' as TabId, label: 'Bills & Budget', short: 'Bills' }
 
-export function TabBar({ active, onChange, counts }: Props) {
+function PendingBadge({ count, active }: { count: number | undefined; active: boolean }) {
+  if (!count) return null
+  return (
+    <span
+      title={`${count} pending signature`}
+      aria-label={`${count} pending signature`}
+      className={
+        'ml-1 inline-flex min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-bold ' +
+        (active ? 'bg-amber-500 text-zinc-950 ring-1 ring-zinc-950/30' : 'bg-amber-400 text-zinc-950')
+      }
+    >
+      {count}
+    </span>
+  )
+}
+
+export function TabBar({ active, onChange, counts, signwellPending }: Props) {
   const billsActive = active === BILLS_TAB.id
   return (
     <>
@@ -49,6 +67,7 @@ export function TabBar({ active, onChange, counts }: Props) {
           >
             {tab.label}
             <CountBadge count={counts?.[tab.id]} active={active === tab.id} />
+            {tab.id === 'signwell' ? <PendingBadge count={signwellPending} active={active === tab.id} /> : null}
           </button>
         ))}
         {/* Bills & Budget sits right after Leads on desktop. */}
@@ -78,6 +97,7 @@ export function TabBar({ active, onChange, counts }: Props) {
             >
               {tab.label}
             <CountBadge count={counts?.[tab.id]} active={active === tab.id} />
+            {tab.id === 'signwell' ? <PendingBadge count={signwellPending} active={active === tab.id} /> : null}
             </button>
           ))}
           {/* 8th cell: directly to the right of Leads in the bottom bar on iPhone. */}

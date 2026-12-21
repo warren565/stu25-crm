@@ -6,6 +6,7 @@ import { buildDemoData } from './data/demo'
 import { fetchCrmData, updateBookingStatus } from './lib/baserow'
 import { formatPacificStamp } from './lib/dates'
 import { countTestRows, field, isTestRow } from './lib/fields'
+import { countPendingSignature } from './lib/signwell'
 import {
   activeBookings,
   hasIgnoredStatus,
@@ -55,9 +56,10 @@ export default function App() {
   const [loading, setLoading] = useState(() => Boolean(initialToken()))
   const [error, setError] = useState('')
   const [lastSync, setLastSync] = useState<Date | null>(null)
-  const [tab, setTab] = useState<TabId>(() =>
-    window.location.hash.replace(/^#/, '').toLowerCase() === 'bills' ? 'bills' : 'overview',
-  )
+  const [tab, setTab] = useState<TabId>(() => {
+    const hash = window.location.hash.replace(/^#/, '').toLowerCase()
+    return hash === 'bills' || hash === 'signwell' ? (hash as TabId) : 'overview'
+  })
   const [hideTest, setHideTest] = useState(readHideTest)
   const [autoRefresh, setAutoRefresh] = useState(readAutoRefresh)
   const [ignoredState, setIgnoredState] = useState<IgnoredState>(readIgnoredState)
@@ -248,6 +250,12 @@ export default function App() {
     [data, activeData],
   )
 
+  // SignWell agreements still waiting on a signature; respects the Hide Test Rows toggle.
+  const signwellPending = useMemo(() => {
+    const docs = hideTest ? data.documents.filter((row) => !isTestRow(row)) : data.documents
+    return countPendingSignature(docs)
+  }, [data.documents, hideTest])
+
   const visible = useMemo(() => {
     if (!hideTest) return data
     return {
@@ -321,7 +329,7 @@ export default function App() {
         }}
         onDisconnect={disconnect}
       />
-      <TabBar active={tab} onChange={setTab} counts={realCounts} />
+      <TabBar active={tab} onChange={setTab} counts={realCounts} signwellPending={signwellPending} />
 
       <main className="safe-bottom mx-auto w-full max-w-6xl px-4 py-4">
         {demo ? (
