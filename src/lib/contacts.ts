@@ -590,12 +590,7 @@ export function buildContacts(
   // or a business name saved on this device). Naming a bare number in Texts, Calls or
   // + Add Contact saves it as a contact, so it shows up here right away.
   return [...map.values()]
-    .filter(
-      (entry) =>
-        isRealContactName(entry.name) ||
-        isRealContactName(entry.business) ||
-        isRealContactName(readBusinessOverrideFor(entry.phone)),
-    )
+    .filter((entry) => hasFirstAndLastName(entry.name))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
 }
 
@@ -612,17 +607,40 @@ export function isRealContactName(value: string | undefined): boolean {
   return true
 }
 
-function readBusinessOverrideFor(key: string): string {
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem('stu25_business_overrides_v1') ?? '{}')
-    if (parsed && typeof parsed === 'object') {
-      const v = (parsed as Record<string, unknown>)['contact:' + key]
-      return typeof v === 'string' ? v : ''
-    }
-  } catch {
-    // Ignore.
-  }
-  return ''
+/**
+ * Warren's Contacts rule: keep only contacts with a real first AND last name.
+ * Rejects emails, URLs/domains, phone numbers, single words, business-only labels and
+ * automated / system senders. Accepts "First Last", "Last, First" and "First M. Last".
+ */
+const NON_PERSON_PHRASES =
+  /\b(no[\s-]?reply|do[\s-]?not[\s-]?reply|donotreply|support|customer service|service team|team|craigslist|signwell|clark county|st\.? clair|mailer[\s-]?daemon|postmaster|google voice|baserow|notification|notifications|alert|alerts|billing|invoice|invoices|newsletter|admin|automated|via|tpo|warren creative)\b/i
+
+const BUSINESS_WORDS =
+  /\b(llc|inc|corp|corporation|company|co|djs|dj|salon|cafe|yoga|mobile|studio|services|group|agency|realty|realtor|law|dental|clinic|church|school|central|solutions|media|marketing|digital|consulting|supply|trading|finance|mortgage)\b/i
+
+export function hasFirstAndLastName(name: string | undefined): boolean {
+  const raw = (name ?? '').trim()
+  if (!raw) return false
+  if (raw.includes('@')) return false
+  if (/https?:\/\/|www\./i.test(raw)) return false
+  if (/\.(com|us|gov|org|net|io|co|info|biz)\b/i.test(raw)) return false
+  if (!isRealContactName(raw)) return false
+  if (NON_PERSON_PHRASES.test(raw) || BUSINESS_WORDS.test(raw)) return false
+  if (/\d/.test(raw)) return false
+
+  let ordered = raw
+  // "Last, First" -> "First Last"
+  const comma = /^([^,]+),\s*([^,]+)$/.exec(raw)
+  if (comma && !/,.*,/.test(raw)) ordered = comma[2].trim() + ' ' + comma[1].trim()
+  if (raw.includes(',') && !comma) return false
+
+  const tokens = ordered
+    .split(/\s+/)
+    .map((t) => t.replace(/^[^A-Za-z]+|[^A-Za-z.]+$/g, ''))
+    .filter((t) => t && /[A-Za-z]/.test(t))
+  if (tokens.length < 2) return false
+  const word = /^[A-Za-z][A-Za-z'.-]*$/
+  return word.test(tokens[0]) && word.test(tokens[1])
 }
 
 export const NAME_QUEUE_KEY = 'stu25_contact_name_queue_v1'
