@@ -20,7 +20,26 @@ import {
   updateBusinessName,
   updateRecordingName,
   updateSignWellStatus,
+  updateLeadWarStatus,
 } from './lib/baserow'
+import {
+  isBadLead,
+  BAD_LEADS_EVENT,
+  BAD_LEADS_KEY,
+  BAD_LEAD_VALUE,
+  badLeadIdsToReapply,
+  callPhoneKey,
+  isBadLeadCall,
+  markBadLocal,
+  matchLeadsForCall,
+  previousStatus,
+  readBadLeads,
+  reconcileBadLeads,
+  restoreLocal,
+  writeBadLeads,
+  hasBadLeadStatus,
+  type BadLeadState,
+} from './lib/badLeads'
 import {
   CONTACTS_EVENT,
   buildContacts,
@@ -141,6 +160,10 @@ export default function App() {
   const [emailVersion, setEmailVersion] = useState(0)
   // Calls inbox: ids of inbound calls Warren marked "Heard" (localStorage only, never Baserow).
   const [heardCalls, setHeardCalls] = useState<number[]>(readHeardCalls)
+  // Bad Leads: Baserow Las Vegas Leads War_Status "Bad Lead" + localStorage stu25_bad_leads_v1 mirror.
+  const [badLeads, setBadLeads] = useState<BadLeadState>(readBadLeads)
+  const [badLeadNotice, setBadLeadNotice] = useState('')
+  const leadsRef = useRef<BaserowRow[]>([])
   const [contactNotice, setContactNotice] = useState('')
   const nameQueueRunning = useRef(false)
   const [businessOverrides, setBusinessOverrides] = useState<BusinessOverrides>(readBusinessOverrides)
@@ -153,6 +176,95 @@ export default function App() {
     const next = prev.then(job, job)
     writeQueue.current.set(id, next)
     return next
+  }
+
+  function saveBadLeads(next: BadLeadState) {
+    setBadLeads(next)
+    writeBadLeads(next)
+  }
+
+  function setLocalLeadWarStatus(ids: Set<number>, value: string | ((row: BaserowRow) => string)) {
+    setData((current) => ({
+      ...current,
+      leads: current.leads.map((row) =>
+        ids.has(row.id) ? { ...row, War_Status: typeof value === 'string' ? value : value(row) } : row,
+      ),
+    }))
+  }
+
+  /** Mark lead rows as Bad Lead: local mirror first (instant), then Baserow War_Status. */
+  async function markBadLeadRows(rows: BaserowRow[], extraPhones: string[] = []) {
+    saveBadLeads(markBadLocal(readBadLeads(), rows, extraPhones))
+    setBadLeadNotice('')
+    if (rows.length === 0) {
+      setBadLeadNotice(
+        extraPhones.length
+          ? 'Marked Bad Lead on this device by phone. No matching lead was found in Las Vegas Leads.'
+          : 'This call has no phone or matching lead, so it could not be marked as a Bad Lead.',
+      )
+      return
+    }
+    if (demo || !token) return
+    let failed = false
+    for (const row of rows) {
+      await enqueueWrite(row.id, async () => {
+        try {
+          await updateLeadWarStatus(token, row.id, BAD_LEAD_VALUE)
+          setLocalLeadWarStatus(new Set([row.id]), BAD_LEAD_VALUE)
+        } catch {
+          failed = true
+        }
+      })
+    }
+    if (failed) {
+      setBadLeadNotice(
+        'Marked Bad Lead on this device. Baserow could not be updated, so the bots may not see it yet.',
+      )
+    }
+  }
+
+  /** Restore lead rows: clear the local mark and put back the previous War_Status. */
+  async function restoreBadLeadRows(rows: BaserowRow[], extraPhones: string[] = []) {
+    const before = readBadLeads()
+    const previous = new Map(rows.map((row) => [row.id, previousStatus(before, row)]))
+    saveBadLeads(restoreLocal(before, rows, extraPhones))
+    setBadLeadNotice('')
+    if (demo || !token) return
+    let failed = false
+    for (const row of rows) {
+      await enqueueWrite(row.id, async () => {
+        const value = previous.get(row.id) ?? ''
+        try {
+          await updateLeadWarStatus(token, row.id, value)
+          setLocalLeadWarStatus(new Set([row.id]), value)
+          const latest = readBadLeads()
+          if (latest.restored.includes(row.id)) {
+            saveBadLeads({ ...latest, restored: latest.restored.filter((id) => id !== row.id) })
+          }
+        } catch {
+          failed = true
+        }
+      })
+    }
+    if (failed) {
+      setBadLeadNotice('Restored on this device. Baserow could not be updated, so it may still say Bad Lead there.')
+    }
+  }
+
+  function markBadLeadFromCall(call: BaserowRow) {
+    const matches = matchLeadsForCall(call, leadsRef.current)
+    const phone = callPhoneKey(call)
+    void markBadLeadRows(matches, phone ? [phone] : [])
+  }
+
+  function restoreBadLeadFromCall(call: BaserowRow) {
+    const matches = matchLeadsForCall(call, leadsRef.current)
+    const phone = callPhoneKey(call)
+    void restoreBadLeadRows(matches, phone ? [phone] : [])
+  }
+
+  function checkBadLeadCall(call: BaserowRow) {
+    return isBadLeadCall(call, data.leads, badLeads)
   }
 
   function saveIgnored(next: IgnoredState) {
@@ -823,6 +935,64 @@ export default function App() {
     setHeardCalls(ids)
   }
 
+  leadsRef.current = data.leads
+
+  // Keep Bad Leads in step across open CRM tabs/windows.
+  useEffect(() => {
+    function sync(e?: Event) {
+      if (e instanceof StorageEvent && e.key && e.key !== BAD_LEADS_KEY) return
+      setBadLeads(readBadLeads())
+    }
+    window.addEventListener('storage', sync)
+    window.addEventListener(BAD_LEADS_EVENT, sync)
+    return () => {
+      window.removeEventListener('storage', sync)
+      window.removeEventListener(BAD_LEADS_EVENT, sync)
+    }
+  }, [])
+
+  // Drop local "restored" markers once Baserow agrees the lead is no longer a Bad Lead.
+  useEffect(() => {
+    if (data.leads.length === 0) return
+    setBadLeads((current) => {
+      const next = reconcileBadLeads(current, data.leads)
+      if (next !== current) writeBadLeads(next)
+      return next
+    })
+  }, [data.leads])
+
+  // Self-heal: if a lead this device marked Bad Lead lost its "Bad Lead" War_Status in Baserow,
+  // write it back so the bots keep skipping it.
+  const reapplyBadRunning = useRef(false)
+  const reapplyBadFailed = useRef(new Set<number>())
+  useEffect(() => {
+    if (demo || !token || data.leads.length === 0 || reapplyBadRunning.current) return
+    const ids = badLeadIdsToReapply(badLeads, data.leads).filter((id) => !reapplyBadFailed.current.has(id))
+    if (ids.length === 0) return
+    reapplyBadRunning.current = true
+    void (async () => {
+      try {
+        for (const id of ids) {
+          await enqueueWrite(id, async () => {
+            const latest = readBadLeads()
+            const row = leadsRef.current.find((item) => item.id === id)
+            if (!row || latest.restored.includes(id) || hasBadLeadStatus(row)) return
+            if (!badLeadIdsToReapply(latest, [row]).includes(id)) return
+            try {
+              await updateLeadWarStatus(token, id, BAD_LEAD_VALUE)
+              setLocalLeadWarStatus(new Set([id]), BAD_LEAD_VALUE)
+            } catch {
+              reapplyBadFailed.current.add(id)
+            }
+          })
+        }
+      } finally {
+        reapplyBadRunning.current = false
+      }
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.leads, badLeads, demo, token])
+
   const heardCallSet = useMemo(() => new Set(heardCalls), [heardCalls])
   const unheardRecordings = useMemo(
     () => data.recordings.filter((row) => !heardCallSet.has(row.id)),
@@ -874,10 +1044,10 @@ export default function App() {
       signwell:
         data.documents.filter((row) => !isIgnoredSignWell(row, ignoredSignWell)).length -
         countTestRows(data.documents.filter((row) => !isIgnoredSignWell(row, ignoredSignWell))),
-      leads: data.leads.length,
+      leads: data.leads.filter((row) => !isBadLead(row, badLeads)).length,
       contacts: contactList.length,
     }),
-    [data, activeData, contactList.length, unheardRecordings, ignoredSignWell],
+    [data, activeData, contactList.length, unheardRecordings, ignoredSignWell, badLeads],
   )
 
   // SignWell agreements still waiting on a signature; respects the Hide Test Rows toggle.
@@ -975,6 +1145,11 @@ export default function App() {
             {contactNotice}
           </div>
         ) : null}
+        {badLeadNotice ? (
+          <div className="mb-4 rounded-2xl border border-rose-400/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
+            {badLeadNotice}
+          </div>
+        ) : null}
         {ignoreNotice ? (
           <div className="mb-4 rounded-2xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">
             {ignoreNotice}
@@ -1022,6 +1197,9 @@ export default function App() {
             onRename={(row, name) => void renameCall(row, name)}
             heardIds={heardCalls}
             onHeardChange={changeHeardCalls}
+            isBadLeadCall={checkBadLeadCall}
+            onMarkBadLeadCall={markBadLeadFromCall}
+            onRestoreBadLeadCall={restoreBadLeadFromCall}
             businessOverrides={businessOverrides}
             onEditBusiness={(table, row, business) => void editBusiness(table, row, business)}
           />
@@ -1042,6 +1220,9 @@ export default function App() {
             contacts={contacts}
             businessOverrides={businessOverrides}
             onEditBusiness={(table, row, business) => void editBusiness(table, row, business)}
+            badLeads={badLeads}
+            onMarkBadLead={(row) => void markBadLeadRows([row])}
+            onRestoreBadLead={(row) => void restoreBadLeadRows([row])}
           />
         ) : null}
         {tab === 'bills' ? <BillsView recordings={data.recordings} /> : null}
@@ -1064,6 +1245,9 @@ export default function App() {
             bookings={activeData.bookings}
             hideTest={hideTest}
             contacts={contacts}
+            isBadLeadCall={checkBadLeadCall}
+            onMarkBadLeadCall={markBadLeadFromCall}
+            onRestoreBadLeadCall={restoreBadLeadFromCall}
             businessOverrides={businessOverrides}
             onEditBusiness={(table, row, business) => void editBusiness(table, row, business)}
           />

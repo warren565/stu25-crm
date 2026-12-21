@@ -6,6 +6,7 @@ import { EditableName } from '../components/EditableName'
 import { BusinessNameLine, type BusinessEditHandler, type BusinessOverrides } from '../components/BusinessName'
 import { contactNameCleared, contactNameFor, isInboundCall, rowPhone, type ContactMap } from '../lib/contacts'
 import { HEARD_CALLS_EVENT, readHeardCalls, setCallHeard, writeHeardCalls } from '../lib/heardCalls'
+import { BadLeadButton } from '../components/BadLeadButton'
 import { CallButton, Card, EmptyState, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
 
 type Props = {
@@ -18,6 +19,10 @@ type Props = {
   onHeardChange?: (ids: number[]) => void
   businessOverrides?: BusinessOverrides
   onEditBusiness?: BusinessEditHandler
+  /** Bad Lead: is the lead behind this call marked Bad Lead? */
+  isBadLeadCall?: (row: BaserowRow) => boolean
+  onMarkBadLeadCall?: (row: BaserowRow) => void
+  onRestoreBadLeadCall?: (row: BaserowRow) => void
 }
 
 const AGENTS = ['War', 'Michelle', 'Kelly']
@@ -348,6 +353,9 @@ export function RecordingsView({
   onHeardChange,
   businessOverrides = {},
   onEditBusiness,
+  isBadLeadCall,
+  onMarkBadLeadCall,
+  onRestoreBadLeadCall,
 }: Props) {
   // Warren wants the Calls tab to show ONLY inbound calls. Outbound rows stay in Baserow, just hidden here.
   const recordings = useMemo(() => allRecordings.filter(isInboundCall), [allRecordings])
@@ -547,6 +555,14 @@ export function RecordingsView({
                     />
                   </div>
                 </div>
+                {onMarkBadLeadCall && onRestoreBadLeadCall ? (
+                  <BadLeadButton
+                    bad={isBadLeadCall ? isBadLeadCall(row) : false}
+                    onMark={() => onMarkBadLeadCall(row)}
+                    onRestore={() => onRestoreBadLeadCall(row)}
+                    title={callTitle(row, notes, contacts)}
+                  />
+                ) : null}
                 {heardRow ? (
                   <div className="mt-2 flex justify-end">
                     <button

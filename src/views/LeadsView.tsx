@@ -10,12 +10,17 @@ import {
 } from '../components/BusinessName'
 import type { ContactMap } from '../lib/contacts'
 import { CallButton, Card, EmptyState, SearchField, SelectField, StatusBadge, ToggleChip } from '../components/ui'
+import { isBadLead, type BadLeadState } from '../lib/badLeads'
 
 type Props = {
   leads: BaserowRow[]
   contacts?: ContactMap
   businessOverrides?: BusinessOverrides
   onEditBusiness?: BusinessEditHandler
+  /** Bad Lead mirror (localStorage stu25_bad_leads_v1) + Baserow War_Status "Bad Lead". */
+  badLeads?: BadLeadState
+  onMarkBadLead?: (row: BaserowRow) => void
+  onRestoreBadLead?: (row: BaserowRow) => void
 }
 
 const PAGE_SIZE = 50
@@ -24,7 +29,21 @@ function leadName(row: BaserowRow): string {
   return field(row, 'Business_Name', 'business_name', 'Name', 'name') || 'Unnamed lead'
 }
 
-export function LeadsView({ leads, contacts = {}, businessOverrides = {}, onEditBusiness }: Props) {
+export function LeadsView({
+  leads: allLeads,
+  contacts = {},
+  businessOverrides = {},
+  onEditBusiness,
+  badLeads,
+  onMarkBadLead,
+  onRestoreBadLead,
+}: Props) {
+  const [showBad, setShowBad] = useState(false)
+  const isBad = (row: BaserowRow) => (badLeads ? isBadLead(row, badLeads) : false)
+  const badCount = allLeads.filter(isBad).length
+  // Default view hides Bad Leads; "Show Bad Leads" brings them back with Restore.
+  const leads = useMemo(() => (showBad ? allLeads : allLeads.filter((row) => !isBad(row))), [allLeads, badLeads, showBad])
+  const activeCount = allLeads.length - badCount
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('all')
   const [hasWebsite, setHasWebsite] = useState(false)
@@ -62,7 +81,10 @@ export function LeadsView({ leads, contacts = {}, businessOverrides = {}, onEdit
     <section className="space-y-4">
       <div>
         <h2 className="text-xl font-semibold text-white">Las Vegas Leads</h2>
-        <p className="text-sm text-zinc-400">{filtered.length} matching · {leads.length} total</p>
+        <p className="text-sm text-zinc-400">
+          {filtered.length} matching · <span data-testid="active-leads-count">{activeCount} active</span>
+          {badCount > 0 ? ' · ' + badCount + ' bad lead' + (badCount === 1 ? '' : 's') : ''}
+        </p>
       </div>
       <SearchField
         value={query}
@@ -106,6 +128,23 @@ export function LeadsView({ leads, contacts = {}, businessOverrides = {}, onEdit
         >
           Has IG
         </ToggleChip>
+        {badCount > 0 || showBad ? (
+          <button
+            type="button"
+            aria-pressed={showBad}
+            data-testid="show-bad-leads"
+            onClick={() => {
+              setShowBad((value) => !value)
+              setPage(1)
+            }}
+            className={
+              'min-h-11 rounded-xl border px-3 text-sm font-semibold ' +
+              (showBad ? 'border-rose-400/50 bg-rose-500/15 text-rose-200' : 'border-zinc-700 text-zinc-200')
+            }
+          >
+            {showBad ? 'Hide Bad Leads' : 'Show Bad Leads'} ({badCount})
+          </button>
+        ) : null}
       </div>
 
       {pageRows.length === 0 ? (
@@ -115,6 +154,7 @@ export function LeadsView({ leads, contacts = {}, businessOverrides = {}, onEdit
           {pageRows.map((row) => {
             const website = websiteHref(leadWebsite(row))
             const instagram = instagramHref(leadInstagram(row))
+            const bad = isBad(row)
             return (
               <Card key={row.id}>
                 <div className="flex items-start justify-between gap-3">
@@ -137,7 +177,14 @@ export function LeadsView({ leads, contacts = {}, businessOverrides = {}, onEdit
                       <span className="text-xs text-zinc-500 underline underline-offset-2">Details</span>
                     </button>
                   </div>
-                  <StatusBadge value={field(row, 'Status', 'status')} />
+                  <div className="flex flex-col items-end gap-1">
+                    {bad ? (
+                      <span className="inline-flex rounded-full border border-rose-400/50 bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-rose-200">
+                        Bad Lead
+                      </span>
+                    ) : null}
+                    <StatusBadge value={field(row, 'Status', 'status')} />
+                  </div>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <CallButton phone={field(row, 'Phone', 'phone')} />
@@ -162,6 +209,31 @@ export function LeadsView({ leads, contacts = {}, businessOverrides = {}, onEdit
                     </a>
                   ) : null}
                 </div>
+                {onMarkBadLead || onRestoreBadLead ? (
+                  <div className="mt-3 flex justify-end">
+                    {bad ? (
+                      onRestoreBadLead ? (
+                        <button
+                          type="button"
+                          onClick={() => onRestoreBadLead(row)}
+                          className="inline-flex min-h-11 items-center rounded-xl border border-zinc-700 px-3 text-sm font-semibold text-zinc-100"
+                        >
+                          Restore
+                        </button>
+                      ) : null
+                    ) : onMarkBadLead ? (
+                      <button
+                        type="button"
+                        data-testid="bad-lead-button"
+                        onClick={() => onMarkBadLead(row)}
+                        className="inline-flex min-h-11 items-center rounded-xl border border-rose-400/50 bg-rose-500/10 px-3 text-sm font-semibold text-rose-200"
+                        title="Mark as Bad Lead (hidden from active leads; bots skip it)"
+                      >
+                        ✕ Bad Lead
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
               </Card>
             )
           })}

@@ -27,6 +27,7 @@ import {
 import type { BaserowRow } from '../types'
 import { contactNameFor, rowPhone, type ContactMap } from '../lib/contacts'
 import { BusinessNameLine, type BusinessEditHandler, type BusinessOverrides } from '../components/BusinessName'
+import { BadLeadButton } from '../components/BadLeadButton'
 import { Card, EmptyState, StatusBadge, TestBadge } from '../components/ui'
 import {
   RecordingRowActions,
@@ -43,6 +44,10 @@ type Props = {
   contacts?: ContactMap
   businessOverrides?: BusinessOverrides
   onEditBusiness?: BusinessEditHandler
+  /** Bad Lead: is the lead behind this call marked Bad Lead? */
+  isBadLeadCall?: (row: BaserowRow) => boolean
+  onMarkBadLeadCall?: (row: BaserowRow) => void
+  onRestoreBadLeadCall?: (row: BaserowRow) => void
 }
 
 const AGENTS: CampaignAgent[] = ['Kelly', 'War', 'Team']
@@ -308,12 +313,19 @@ function OutboundCallCard({
   onTag,
   businessOverrides,
   onEditBusiness,
+  isBadLeadCall,
+  onMarkBadLeadCall,
+  onRestoreBadLeadCall,
 }: {
   call: TaggedCall
   contacts: ContactMap
   onTag: (rowId: number, tag: CallTag | null) => void
   businessOverrides: BusinessOverrides
   onEditBusiness?: BusinessEditHandler
+  /** Bad Lead: is the lead behind this call marked Bad Lead? */
+  isBadLeadCall?: (row: BaserowRow) => boolean
+  onMarkBadLeadCall?: (row: BaserowRow) => void
+  onRestoreBadLeadCall?: (row: BaserowRow) => void
 }) {
   const { row, bucket, manual } = call
   const source = recordingSource(row)
@@ -381,6 +393,14 @@ function OutboundCallCard({
           </button>
         ) : null}
       </div>
+      {onMarkBadLeadCall && onRestoreBadLeadCall ? (
+        <BadLeadButton
+          bad={isBadLeadCall ? isBadLeadCall(row) : false}
+          onMark={() => onMarkBadLeadCall(row)}
+          onRestore={() => onRestoreBadLeadCall(row)}
+          title={title}
+        />
+      ) : null}
     </div>
   )
 }
@@ -426,6 +446,9 @@ function CampaignCard({
   onTag,
   businessOverrides,
   onEditBusiness,
+  isBadLeadCall,
+  onMarkBadLeadCall,
+  onRestoreBadLeadCall,
 }: {
   campaign: CampaignView
   open: boolean
@@ -437,6 +460,10 @@ function CampaignCard({
   onTag: (rowId: number, tag: CallTag | null) => void
   businessOverrides: BusinessOverrides
   onEditBusiness?: BusinessEditHandler
+  /** Bad Lead: is the lead behind this call marked Bad Lead? */
+  isBadLeadCall?: (row: BaserowRow) => boolean
+  onMarkBadLeadCall?: (row: BaserowRow) => void
+  onRestoreBadLeadCall?: (row: BaserowRow) => void
 }) {
   const [filter, setFilter] = useState<CallFilter>('prospects')
   const [query, setQuery] = useState('')
@@ -642,7 +669,7 @@ function CampaignCard({
                   {q ? ' matching “' + query.trim() + '”' : ''}
                 </p>
                 {page.map((c) => (
-                  <OutboundCallCard key={c.row.id} call={c} contacts={contacts} onTag={onTag} businessOverrides={businessOverrides} onEditBusiness={onEditBusiness} />
+                  <OutboundCallCard key={c.row.id} call={c} contacts={contacts} onTag={onTag} businessOverrides={businessOverrides} onEditBusiness={onEditBusiness} isBadLeadCall={isBadLeadCall} onMarkBadLeadCall={onMarkBadLeadCall} onRestoreBadLeadCall={onRestoreBadLeadCall} />
                 ))}
                 {left > 0 ? (
                   <button
@@ -671,7 +698,17 @@ function CampaignCard({
   )
 }
 
-export function CampaignsView({ recordings, bookings, hideTest = false, contacts = {}, businessOverrides = {}, onEditBusiness }: Props) {
+export function CampaignsView({
+  recordings,
+  bookings,
+  hideTest = false,
+  contacts = {},
+  businessOverrides = {},
+  onEditBusiness,
+  isBadLeadCall,
+  onMarkBadLeadCall,
+  onRestoreBadLeadCall,
+}: Props) {
   const [state, setState] = useState<CampaignsLocalState>(readCampaignsState)
   const [tags, setTags] = useState<CallTags>(readCallTags)
   const [creating, setCreating] = useState(false)
@@ -823,6 +860,9 @@ export function CampaignsView({ recordings, bookings, hideTest = false, contacts
               onTag={onTag}
               businessOverrides={businessOverrides}
               onEditBusiness={onEditBusiness}
+              isBadLeadCall={isBadLeadCall}
+              onMarkBadLeadCall={onMarkBadLeadCall}
+              onRestoreBadLeadCall={onRestoreBadLeadCall}
             />
           ))}
         </div>
