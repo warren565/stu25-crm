@@ -120,6 +120,10 @@ export function toPayment(row: BaserowRow): Payment {
   }
 }
 
+/** Private Baserow Payments table (Stu 25 CRM database 902376). */
+export const PAYMENTS_TABLE_ID = 1399312
+
+/** Fallback: discover the Payments table by name, e.g. if it is ever recreated. */
 export async function findPaymentsTableId(rawToken: string): Promise<number | null> {
   const token = cleanToken(rawToken)
   const response = await fetch(BASEROW_ORIGIN + '/api/database/tables/all-tables/', {
@@ -135,9 +139,19 @@ export async function findPaymentsTableId(rawToken: string): Promise<number | nu
 }
 
 export async function fetchPayments(rawToken: string): Promise<{ tableId: number | null; items: Payment[] }> {
-  const tableId = await findPaymentsTableId(rawToken)
-  if (!tableId) return { tableId: null, items: [] }
-  const rows = await fetchTable(rawToken, tableId)
+  // Use the known table id 1399312 directly; fall back to a by-name lookup if it is gone.
+  let tableId: number | null = PAYMENTS_TABLE_ID
+  let rows: BaserowRow[]
+  try {
+    rows = await fetchTable(rawToken, tableId)
+  } catch (directError) {
+    tableId = await findPaymentsTableId(rawToken)
+    if (!tableId) {
+      if (directError instanceof Error && /rejected this token|Could not reach/.test(directError.message)) throw directError
+      return { tableId: null, items: [] }
+    }
+    rows = await fetchTable(rawToken, tableId)
+  }
   const items = rows.map(toPayment)
   items.sort((a, b) => (b.paidAt || '').localeCompare(a.paidAt || '') || b.id - a.id)
   return { tableId, items }
