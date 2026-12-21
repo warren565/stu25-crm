@@ -120,12 +120,15 @@ export default function App() {
   const [loading, setLoading] = useState(() => Boolean(initialToken()))
   const [error, setError] = useState('')
   const [lastSync, setLastSync] = useState<Date | null>(null)
+  // Always land on Overview on a fresh open or browser refresh (ignore any #tab hash or last tab).
+  // In-app tab switches and the silent 30s background refresh never touch this.
   const [tab, setTab] = useState<TabId>(() => {
-    const hash = window.location.hash.replace(/^#/, '').toLowerCase()
-    if (hash === 'calls' || hash === 'recordings') return 'recordings'
-    return hash === 'bills' || hash === 'signwell' || hash === 'campaigns' || hash === 'email' || hash === 'payments'
-      ? (hash as TabId)
-      : 'overview'
+    const hash = window.location.hash.replace(/^#/, '')
+    // Keep one-time setup links (#token=...) intact; clear any stale tab hash from the URL.
+    if (hash && !new URLSearchParams(hash).has('token')) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search)
+    }
+    return 'overview'
   })
   const [hideTest, setHideTest] = useState(readHideTest)
   const [autoRefresh, setAutoRefresh] = useState(readAutoRefresh)
