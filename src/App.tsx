@@ -31,6 +31,7 @@ import {
   readNameQueue,
   rowPhone,
   saveContact,
+  clearContactName,
   saveContactBusiness,
   rawContactBusiness,
   businessRowKey,
@@ -102,8 +103,8 @@ import { ContactsView, type ContactDraft } from './views/ContactsView'
 import { HEARD_CALLS_EVENT, HEARD_CALLS_KEY, readHeardCalls, writeHeardCalls } from './lib/heardCalls'
 import {
   BUSINESS_EVENT,
+  displayBusiness,
   readBusinessOverrides,
-  rowBusinessName,
   writeBusinessOverrides,
   type BusinessOverrides,
 } from './components/BusinessName'
@@ -400,8 +401,8 @@ export default function App() {
    * real Baserow business field (Leads: business_name, others: Business_Name).
    */
   async function editBusiness(table: BusinessTable, row: BaserowRow, business: string) {
+    // An empty value is allowed: it clears a wrong business name.
     const next = business.trim()
-    if (!next) return
     const phoneRaw = rowPhone(row)
     const contactKey = contactBusinessKeyFor(table, row.id, phoneRaw)
     const overrides = readBusinessOverrides()
@@ -430,8 +431,8 @@ export default function App() {
    * PATCH every Baserow row (calls, bookings, callbacks, leads) with the same phone.
    */
   async function editContactBusiness(contact: DerivedContact, business: string) {
+    // An empty value is allowed: it clears a wrong business name.
     const next = business.trim()
-    if (!next) return
     const key = contact.phone
     const overrides = readBusinessOverrides()
     overrides['contact:' + key] = next
@@ -516,8 +517,10 @@ export default function App() {
     const phoneRaw = rowPhone(row)
     const key = normalizePhone(phoneRaw) || 'row:' + row.id
     const existing = contacts[key]
+    // An empty name clears the caller name (kept cleared so the row's old name does not return).
     setContacts(
-      saveContact({
+      name.trim()
+        ? saveContact({
         phone: key,
         phoneRaw,
         name,
@@ -526,7 +529,8 @@ export default function App() {
         notes: existing?.notes || '',
         updatedAt: new Date().toISOString(),
         custom: true,
-      }),
+      })
+        : clearContactName(key, phoneRaw),
     )
     setContactNotice('')
     const targets =
@@ -540,7 +544,7 @@ export default function App() {
       let changed = false
       for (const item of targets) {
         const rk = businessRowKey('recordings', item.id)
-        const shown = rk in overrides ? overrides[rk] : rowBusinessName('recordings', item)
+        const shown = displayBusiness('recordings', item, contacts, overrides)
         if (shown && !(rk in overrides)) {
           overrides[rk] = shown
           changed = true
@@ -571,6 +575,13 @@ export default function App() {
   }
 
   function saveContactFromView(contact: DerivedContact | null, draft: ContactDraft) {
+    if (contact && !draft.name.trim()) {
+      // Inline clear of a contact's name.
+      clearContactName(contact.phone, contact.phoneRaw)
+      saveContactBusiness(contact.phone, contact.phoneRaw, draft.business.trim())
+      setContacts(readContacts())
+      return
+    }
     const phoneRaw = contact ? contact.phoneRaw || (contact.phone.startsWith('name:') ? '' : contact.phone) : draft.phone.trim()
     const key = contact
       ? contact.phone

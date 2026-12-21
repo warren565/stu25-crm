@@ -431,6 +431,7 @@ export function PaymentsView({ token, demo }: Props) {
                   <EditableName
                     value={p.businessName}
                     emptyLabel={p.clientName ? '' : 'Add business name'}
+                    allowEmpty
                     label="Edit business name"
                     onSave={(next) => void updateRow(p, { Business_Name: next })}
                   />
@@ -439,6 +440,7 @@ export function PaymentsView({ token, demo }: Props) {
                   <EditableName
                     value={p.clientName}
                     emptyLabel="Add client name"
+                    allowEmpty
                     label="Edit client name"
                     onSave={(next) => void updateRow(p, { Client_Name: next })}
                   />

@@ -9,13 +9,18 @@ type Props = {
   placeholder?: string
   /** Text shown (muted) when value is empty, e.g. "Add business name". */
   emptyLabel?: string
+  /**
+   * Allow saving an empty value (clearing the name). Used for business names and
+   * caller names so Warren can delete a wrong name entirely.
+   */
+  allowEmpty?: boolean
 }
 
 /**
  * Inline-editable text: double-click the text, or tap the pencil (works on
  * iPhone Safari where double-tap zooms). Enter / Save commits, Esc / Cancel reverts.
  */
-export function EditableName({ value, onSave, className = '', label = 'Edit name', placeholder, emptyLabel }: Props) {
+export function EditableName({ value, onSave, className = '', label = 'Edit name', placeholder, emptyLabel, allowEmpty = false }: Props) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(value)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -35,7 +40,7 @@ export function EditableName({ value, onSave, className = '', label = 'Edit name
   function commit() {
     const next = draft.trim()
     setEditing(false)
-    if (next && next !== value) onSave(next)
+    if (next !== value && (next || allowEmpty)) onSave(next)
   }
 
   if (editing) {

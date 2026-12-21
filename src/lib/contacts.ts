@@ -16,6 +16,8 @@ export type Contact = {
   updatedAt: string
   /** Manually added or edited by Warren (vs auto-surfaced from CRM rows). */
   custom: boolean
+  /** The saved caller name was explicitly cleared inline. */
+  clearedName?: boolean
 }
 
 export type ContactMap = Record<string, Contact>
@@ -53,6 +55,7 @@ function cleanContact(key: string, raw: unknown): Contact | null {
     notes: str(obj.notes),
     updatedAt: str(obj.updatedAt),
     custom: obj.custom !== false,
+    clearedName: obj.clearedName === true,
   }
 }
 
@@ -63,8 +66,9 @@ export function readContacts(): ContactMap {
     const out: ContactMap = {}
     for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
       const contact = cleanContact(key, value)
-      // Entries without a name are "forgotten" overrides (deleted contacts) and are skipped.
-      if (contact && contact.name.trim()) out[key] = contact
+      // Entries without a name are "forgotten" overrides (deleted contacts) and are skipped,
+      // unless the name was explicitly cleared inline (clearedName), which hides the row's own name.
+      if (contact && (contact.name.trim() || contact.clearedName)) out[key] = contact
     }
     return out
   } catch {
@@ -168,6 +172,7 @@ export function saveContactBusiness(key: string, phoneRaw: string, business: str
     updatedAt: new Date().toISOString(),
     custom: prev ? prev.custom !== false : true,
     ...(deleted ? { deleted: true } : {}),
+    ...(prev && prev.clearedName === true && !str(prev?.name).trim() ? { clearedName: true } : {}),
   }
   writeRawContacts(raw)
 }
@@ -318,7 +323,9 @@ export function buildContacts(data: CrmData, saved: ContactMap, hideTest: boolea
 
   const tombstoned = (key: string) => {
     const tomb = raw[key] as Record<string, unknown> | undefined
-    return Boolean(tomb && typeof tomb === 'object' && tomb.deleted === true && !saved[key])
+    return Boolean(
+      tomb && typeof tomb === 'object' && (tomb.deleted === true || tomb.clearedName === true) && !(saved[key] && saved[key].name.trim()),
+    )
   }
 
   // Pass 1: create contacts for keys that have a real name somewhere.
@@ -370,7 +377,7 @@ export function readNameQueue(): Record<string, string> {
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       const out: Record<string, string> = {}
       for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-        if (typeof v === 'string' && v) out[k] = v
+        if (typeof v === 'string') out[k] = v
       }
       return out
     }
@@ -386,4 +393,35 @@ export function writeNameQueue(queue: Record<string, string>): void {
   } catch {
     // Ignore.
   }
+}
+
+/**
+ * Clear a saved caller name inline. Stored as a nameless entry flagged clearedName,
+ * so the name saved in the CRM rows does not come back as the displayed name.
+ */
+export function clearContactName(key: string, phoneRaw: string): ContactMap {
+  const raw = readRawContacts()
+  const prev = raw[key] as Record<string, unknown> | undefined
+  const str = (v: unknown) => (typeof v === 'string' ? v : '')
+  raw[key] = {
+    phone: key,
+    phoneRaw: str(prev?.phoneRaw) || phoneRaw,
+    name: '',
+    clearedName: true,
+    business: str(prev?.business),
+    relationship: str(prev?.relationship),
+    notes: str(prev?.notes),
+    updatedAt: new Date().toISOString(),
+    custom: true,
+  }
+  writeRawContacts(raw)
+  return readContacts()
+}
+
+/** True when the caller name for this phone was explicitly cleared. */
+export function contactNameCleared(contacts: ContactMap, phone: string): boolean {
+  const key = normalizePhone(phone)
+  if (!key) return false
+  const c = contacts[key] as (Contact & { clearedName?: boolean }) | undefined
+  return Boolean(c && c.clearedName && !c.name.trim())
 }

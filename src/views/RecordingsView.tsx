@@ -4,7 +4,7 @@ import { countTestRows, field, isTestRow, matchesQuery, realRows } from '../lib/
 import type { BaserowRow } from '../types'
 import { EditableName } from '../components/EditableName'
 import { BusinessNameLine, type BusinessEditHandler, type BusinessOverrides } from '../components/BusinessName'
-import { contactNameFor, isInboundCall, rowPhone, type ContactMap } from '../lib/contacts'
+import { contactNameCleared, contactNameFor, isInboundCall, rowPhone, type ContactMap } from '../lib/contacts'
 import { HEARD_CALLS_EVENT, readHeardCalls, setCallHeard, writeHeardCalls } from '../lib/heardCalls'
 import { CallButton, Card, EmptyState, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
 
@@ -163,6 +163,13 @@ export function formatPhoneDisplay(phone: string): string {
 export function callTitle(row: BaserowRow, notes: ParsedCallNotes, contacts: ContactMap = {}): string {
   const saved = contactNameFor(contacts, rowPhone(row))
   if (saved) return saved
+  if (contactNameCleared(contacts, rowPhone(row))) {
+    // Caller name was explicitly cleared: skip the names stored on the row.
+    const clearedPhone = formatPhoneDisplay(field(row, 'Phone', 'phone', 'Caller_Phone', 'caller_phone'))
+    const clearedDirection = field(row, 'Direction', 'direction').toLowerCase()
+    if (clearedDirection.includes('outbound')) return clearedPhone ? 'Outbound Call \u2014 ' + clearedPhone : 'Outbound Call'
+    return clearedPhone ? 'Inbound Call \u2014 ' + clearedPhone : 'Inbound Call'
+  }
   const business = field(row, 'Business_Name', 'business_name')
   if (business) return business
   if (notes.caller) return notes.caller
@@ -497,6 +504,7 @@ export function RecordingsView({
                         <EditableName
                           value={callTitle(row, notes, contacts)}
                           label="Edit caller name"
+                          allowEmpty
                           onSave={(name) => onRename(row, name)}
                         />
                       ) : (

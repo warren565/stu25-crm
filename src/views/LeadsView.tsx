@@ -122,7 +122,9 @@ export function LeadsView({ leads, contacts = {}, businessOverrides = {}, onEdit
                     <div className="text-base font-semibold text-white">
                       {onEditBusiness ? (
                         <EditableName
-                          value={displayBusiness('leads', row, contacts, businessOverrides) || leadName(row)}
+                          value={displayBusiness('leads', row, contacts, businessOverrides)}
+                          emptyLabel="Add business name"
+                          allowEmpty
                           label="Edit business name"
                           onSave={(next) => onEditBusiness('leads', row, next)}
                         />
@@ -196,7 +198,9 @@ export function LeadsView({ leads, contacts = {}, businessOverrides = {}, onEdit
                 <div className="text-lg font-semibold text-white">
                   {onEditBusiness ? (
                     <EditableName
-                      value={displayBusiness('leads', selected, contacts, businessOverrides) || leadName(selected)}
+                      value={displayBusiness('leads', selected, contacts, businessOverrides)}
+                      emptyLabel="Add business name"
+                      allowEmpty
                       label="Edit business name"
                       onSave={(next) => onEditBusiness('leads', selected, next)}
                     />

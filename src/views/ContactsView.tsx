@@ -178,6 +178,8 @@ export function ContactsView({ contacts, onSave, onDelete, savedContacts = {}, b
                         <p className="text-base font-semibold text-white">
                           <EditableName
                             value={c.name}
+                            emptyLabel="Add name"
+                            allowEmpty
                             label={'Edit name for ' + c.name}
                             onSave={(name) => onSave(c, { phone, name, business: c.business, notes: c.notes })}
                           />
@@ -192,6 +194,7 @@ export function ContactsView({ contacts, onSave, onDelete, savedContacts = {}, b
                                 <EditableName
                                   value={business}
                                   emptyLabel="Add business name"
+                                  allowEmpty
                                   label={'Edit business for ' + c.name}
                                   onSave={(next) => onEditBusiness(c, next)}
                                 />

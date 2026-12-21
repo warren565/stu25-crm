@@ -73,6 +73,7 @@ export function displayBusiness(
   if (rowKey in overrides) return overrides[rowKey]
   const contactKey = contactBusinessKeyFor(table, row.id, phone)
   if (contactKey in overrides) return overrides[contactKey]
+  if ('contact:' + contactKey in overrides) return overrides['contact:' + contactKey]
   return rowBusinessName(table, row)
 }
 
@@ -124,6 +125,7 @@ export function BusinessNameLine({
         <EditableName
           value={value}
           emptyLabel="Add business name"
+          allowEmpty
           label="Edit business name"
           onSave={(next) => onEdit(table, row, next)}
         />
