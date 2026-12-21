@@ -9,6 +9,7 @@ const TABS: { id: TabId; label: string }[] = [
   { id: 'recordings', label: 'Calls' },
   { id: 'campaigns', label: 'Campaigns' },
   { id: 'email', label: 'Email' },
+  { id: 'texts', label: 'Texts' },
   { id: 'signwell', label: 'SignWell' },
   { id: 'payments', label: 'Payments' },
   { id: 'leads', label: 'Leads' },
@@ -24,6 +25,8 @@ type Props = {
   signwellPending?: number
   /** Unread emails (Email tab badge). */
   emailUnread?: number
+  /** Unread Google Voice texts (Texts tab badge). */
+  textsUnread?: number
 }
 
 function CountBadge({ count, active }: { count: number | undefined; active: boolean }) {
@@ -58,7 +61,7 @@ function PendingBadge({ count, active }: { count: number | undefined; active: bo
   )
 }
 
-export function TabBar({ active, onChange, counts, signwellPending, emailUnread }: Props) {
+export function TabBar({ active, onChange, counts, signwellPending, emailUnread, textsUnread }: Props) {
   const billsActive = active === BILLS_TAB.id
   const mobileRef = useRef<HTMLDivElement | null>(null)
 
@@ -84,6 +87,7 @@ export function TabBar({ active, onChange, counts, signwellPending, emailUnread 
             <CountBadge count={counts?.[tab.id]} active={active === tab.id} />
             {tab.id === 'signwell' ? <PendingBadge count={signwellPending} active={active === tab.id} /> : null}
             {tab.id === 'email' ? <PendingBadge count={emailUnread} active={active === tab.id} /> : null}
+            {tab.id === 'texts' ? <PendingBadge count={textsUnread} active={active === tab.id} /> : null}
           </button>
         ))}
         {/* Bills & Budget sits right after Leads on desktop. */}
@@ -124,6 +128,7 @@ export function TabBar({ active, onChange, counts, signwellPending, emailUnread 
               <CountBadge count={counts?.[tab.id]} active={active === tab.id} />
               {tab.id === 'signwell' ? <PendingBadge count={signwellPending} active={active === tab.id} /> : null}
             {tab.id === 'email' ? <PendingBadge count={emailUnread} active={active === tab.id} /> : null}
+            {tab.id === 'texts' ? <PendingBadge count={textsUnread} active={active === tab.id} /> : null}
             </button>
           ))}
           {/* Bills sits at the end of the scrollable row, right after Leads (and Contacts once added). */}

@@ -3,6 +3,7 @@ import { ConnectScreen } from './components/ConnectScreen'
 import { Header } from './components/Header'
 import { TabBar } from './components/TabBar'
 import { EmailView } from './views/EmailView'
+import { TextsView } from './views/TextsView'
 import { PaymentsView } from './views/PaymentsView'
 import {
   EMAIL_STATE_EVENT,
@@ -12,6 +13,7 @@ import {
   type EmailItem,
 } from './lib/emails'
 import { CONTACTS_EVENT as CONTACTS_EVENT_FOR_EMAIL } from './lib/contacts'
+import { TEXT_STATE_EVENT, countUnreadTexts, fetchTexts, readTextState, type TextItem } from './lib/texts'
 import { buildDemoData } from './data/demo'
 import {
   updateBookingStatusAndNotes,
@@ -157,6 +159,8 @@ export default function App() {
   const [signWellIgnoreNotice, setSignWellIgnoreNotice] = useState('')
   const [contacts, setContacts] = useState<ContactMap>(readContacts)
   const [emailItems, setEmailItems] = useState<EmailItem[]>([])
+  const [textItems, setTextItems] = useState<TextItem[]>([])
+  const [textVersion, setTextVersion] = useState(0)
   const [emailVersion, setEmailVersion] = useState(0)
   // Calls inbox: ids of inbound calls Warren marked "Heard" (localStorage only, never Baserow).
   const [heardCalls, setHeardCalls] = useState<number[]>(readHeardCalls)
@@ -1024,6 +1028,36 @@ export default function App() {
     }
   }, [])
 
+  useEffect(() => {
+    if (!token || demo) return
+    let cancelled = false
+    fetchTexts(token)
+      .then((res) => {
+        if (!cancelled) setTextItems(res.items)
+      })
+      .catch(() => {
+        // Texts badge is optional; the Texts tab shows its own error.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [token, demo, lastSync])
+
+  useEffect(() => {
+    const bump = () => setTextVersion((v) => v + 1)
+    window.addEventListener(TEXT_STATE_EVENT, bump)
+    window.addEventListener('storage', bump)
+    return () => {
+      window.removeEventListener(TEXT_STATE_EVENT, bump)
+      window.removeEventListener('storage', bump)
+    }
+  }, [])
+
+  const textsUnread = useMemo(() => {
+    void textVersion
+    return countUnreadTexts(textItems, readTextState())
+  }, [textItems, textVersion])
+
   const emailUnread = useMemo(() => {
     void emailVersion
     const state = readEmailState()
@@ -1132,7 +1166,7 @@ export default function App() {
         }}
         onDisconnect={disconnect}
       />
-      <TabBar active={tab} onChange={setTab} counts={realCounts} signwellPending={signwellPending} emailUnread={emailUnread} />
+      <TabBar active={tab} onChange={setTab} counts={realCounts} signwellPending={signwellPending} emailUnread={emailUnread} textsUnread={textsUnread} />
 
       <main className="safe-bottom mx-auto w-full max-w-6xl px-4 py-4">
         {demo ? (
@@ -1227,6 +1261,7 @@ export default function App() {
         ) : null}
         {tab === 'bills' ? <BillsView recordings={data.recordings} /> : null}
         {tab === 'email' ? <EmailView token={token} data={data} demo={demo} /> : null}
+        {tab === 'texts' ? <TextsView token={token} demo={demo} /> : null}
         {tab === 'payments' ? <PaymentsView token={token} demo={demo} /> : null}
         {tab === 'contacts' ? (
           <ContactsView
