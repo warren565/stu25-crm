@@ -134,3 +134,28 @@ export function fetchCrmData(rawToken: string): Promise<CrmData> {
   inflight = { token, promise }
   return promise
 }
+
+/**
+ * Update a booking's Status in Baserow (used by Ignore / Restore).
+ * Throws on failure so the caller can fall back to the localStorage mirror.
+ */
+export async function updateBookingStatus(rawToken: string, rowId: number, status: string): Promise<void> {
+  const token = cleanToken(rawToken)
+  if (!token) throw new Error('No Baserow token.')
+  const url =
+    BASEROW_ORIGIN + '/api/database/rows/table/' + TABLES.bookings + '/' + rowId + '/?user_field_names=true'
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: 'PATCH',
+      headers: { Authorization: 'Token ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ Status: status }),
+      cache: 'no-store',
+    })
+  } catch {
+    throw new Error('Could not reach Baserow.')
+  }
+  if (!response.ok) {
+    throw new Error('Baserow update failed (' + response.status + ').')
+  }
+}

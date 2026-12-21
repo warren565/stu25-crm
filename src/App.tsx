@@ -1,11 +1,23 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ConnectScreen } from './components/ConnectScreen'
 import { Header } from './components/Header'
 import { TabBar } from './components/TabBar'
 import { buildDemoData } from './data/demo'
-import { fetchCrmData } from './lib/baserow'
+import { fetchCrmData, updateBookingStatus } from './lib/baserow'
 import { formatPacificStamp } from './lib/dates'
-import { countTestRows, isTestRow } from './lib/fields'
+import { countTestRows, field, isTestRow } from './lib/fields'
+import {
+  activeBookings,
+  hasIgnoredStatus,
+  markIgnored,
+  markRestored,
+  readIgnoredState,
+  readPrevStatuses,
+  reconcileIgnored,
+  writeIgnoredState,
+  writePrevStatuses,
+  type IgnoredState,
+} from './lib/ignored'
 import {
   clearToken,
   consumeHashToken,
@@ -15,7 +27,14 @@ import {
   saveToken,
   writeFlag,
 } from './lib/storage'
-import { AUTO_REFRESH_KEY, EMPTY_DATA, HIDE_TEST_KEY, type CrmData, type TabId } from './types'
+import {
+  AUTO_REFRESH_KEY,
+  EMPTY_DATA,
+  HIDE_TEST_KEY,
+  type BaserowRow,
+  type CrmData,
+  type TabId,
+} from './types'
 import { BookingsView } from './views/BookingsView'
 import { CalendarView } from './views/CalendarView'
 import { CallbacksView } from './views/CallbacksView'
@@ -38,6 +57,96 @@ export default function App() {
   const [tab, setTab] = useState<TabId>('overview')
   const [hideTest, setHideTest] = useState(readHideTest)
   const [autoRefresh, setAutoRefresh] = useState(readAutoRefresh)
+  const [ignoredState, setIgnoredState] = useState<IgnoredState>(readIgnoredState)
+  const [ignoreNotice, setIgnoreNotice] = useState('')
+  // Latest booking rows, so a queued Baserow write sees the result of the previous one.
+  const bookingsRef = useRef<BaserowRow[]>([])
+  // Serialize Baserow writes per booking so quick Ignore -> Restore taps land in order.
+  const writeQueue = useRef(new Map<number, Promise<void>>())
+  function enqueueWrite(id: number, job: () => Promise<void>): Promise<void> {
+    const prev = writeQueue.current.get(id) ?? Promise.resolve()
+    const next = prev.then(job, job)
+    writeQueue.current.set(id, next)
+    return next
+  }
+
+  function saveIgnored(next: IgnoredState) {
+    setIgnoredState(next)
+    writeIgnoredState(next)
+  }
+
+  function setLocalBookingStatus(id: number, status: string) {
+    setData((current) => ({
+      ...current,
+      bookings: current.bookings.map((row) => (row.id === id ? { ...row, Status: status } : row)),
+    }))
+  }
+
+  async function ignoreBooking(row: BaserowRow) {
+    const current = field(row, 'Status', 'status')
+    if (current && !hasIgnoredStatus(row)) {
+      writePrevStatuses({ ...readPrevStatuses(), [String(row.id)]: current })
+    }
+    saveIgnored(markIgnored(ignoredState, row.id))
+    setIgnoreNotice('')
+    if (demo || !token) return
+    await enqueueWrite(row.id, async () => {
+      try {
+        await updateBookingStatus(token, row.id, 'Ignored')
+        setLocalBookingStatus(row.id, 'Ignored')
+      } catch {
+        setIgnoreNotice(
+          'Ignored on this device. Baserow could not be updated, so other devices may still show this booking.',
+        )
+      }
+    })
+  }
+
+  async function restoreBooking(row: BaserowRow) {
+    const prevMap = readPrevStatuses()
+    const previous = prevMap[String(row.id)] || 'confirmed'
+    saveIgnored(markRestored(ignoredState, row.id, true))
+    setIgnoreNotice('')
+    const forgetPrev = () => {
+      const map = readPrevStatuses()
+      delete map[String(row.id)]
+      writePrevStatuses(map)
+    }
+    const clearRestoredFlag = () =>
+      setIgnoredState((current) => {
+        const next = { ...current, restored: current.restored.filter((id) => id !== row.id) }
+        writeIgnoredState(next)
+        return next
+      })
+    if (demo || !token) {
+      clearRestoredFlag()
+      forgetPrev()
+      return
+    }
+    await enqueueWrite(row.id, async () => {
+      const latest = bookingsRef.current.find((item) => item.id === row.id) ?? row
+      if (!hasIgnoredStatus(latest)) {
+        // Baserow was never set to Ignored (only ignored locally, or that write failed).
+        clearRestoredFlag()
+        forgetPrev()
+        return
+      }
+      try {
+        await updateBookingStatus(token, row.id, previous)
+        setLocalBookingStatus(row.id, previous)
+        clearRestoredFlag()
+        forgetPrev()
+      } catch {
+        setIgnoreNotice(
+          'Restored on this device. Baserow could not be updated, so other devices may still show it as ignored.',
+        )
+      }
+    })
+  }
+
+  useEffect(() => {
+    bookingsRef.current = data.bookings
+  }, [data.bookings])
 
   const connected = Boolean(token) || demo
 
@@ -98,17 +207,42 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHashChange)
   }, [])
 
-  // Counts always exclude Test rows, regardless of the Hide Test Rows toggle.
+  // Keep the local ignored mirror in sync with what Baserow says.
+  useEffect(() => {
+    if (data.bookings.length === 0) return
+    setIgnoredState((current) => {
+      const next = reconcileIgnored(current, data.bookings)
+      if (next !== current) writeIgnoredState(next)
+      return next
+    })
+  }, [data.bookings])
+
+  // Keep other open tabs/windows of the CRM in step with local ignore changes.
+  useEffect(() => {
+    function onStorage() {
+      setIgnoredState(readIgnoredState())
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
+  // Bookings still in the active batch (ignored ones are out everywhere except "Show ignored").
+  const activeData = useMemo<CrmData>(
+    () => ({ ...data, bookings: activeBookings(data.bookings, ignoredState) }),
+    [data, ignoredState],
+  )
+
+  // Counts always exclude Test rows and ignored bookings, regardless of the Hide Test Rows toggle.
   const realCounts = useMemo<Partial<Record<TabId, number>>>(
     () => ({
-      calendar: data.bookings.length - countTestRows(data.bookings),
-      bookings: data.bookings.length - countTestRows(data.bookings),
+      calendar: activeData.bookings.length - countTestRows(activeData.bookings),
+      bookings: activeData.bookings.length - countTestRows(activeData.bookings),
       callbacks: data.callbacks.length - countTestRows(data.callbacks),
       recordings: data.recordings.length - countTestRows(data.recordings),
       signwell: data.documents.length - countTestRows(data.documents),
       leads: data.leads.length,
     }),
-    [data],
+    [data, activeData],
   )
 
   const visible = useMemo(() => {
@@ -192,6 +326,11 @@ export default function App() {
             Demo Mode is on. Every row below is fictional sample data for layout preview.
           </div>
         ) : null}
+        {ignoreNotice ? (
+          <div className="mb-4 rounded-2xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">
+            {ignoreNotice}
+          </div>
+        ) : null}
         {error ? (
           <div className="mb-4 rounded-2xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">
             {error}
@@ -202,10 +341,16 @@ export default function App() {
         ) : null}
 
         {tab === 'overview' ? (
-          <Overview data={data} hideTest={hideTest} onOpenCalendar={() => setTab('calendar')} />
+          <Overview data={activeData} hideTest={hideTest} onOpenCalendar={() => setTab('calendar')} />
         ) : null}
-        {tab === 'calendar' ? <CalendarView bookings={data.bookings} hideTest={hideTest} /> : null}
-        {tab === 'bookings' ? <BookingsView bookings={data.bookings} hideTest={hideTest} /> : null}
+        {tab === 'calendar' ? <CalendarView bookings={activeData.bookings} hideTest={hideTest} /> : null}
+        {tab === 'bookings' ? <BookingsView
+            bookings={data.bookings}
+            hideTest={hideTest}
+            ignoredState={ignoredState}
+            onIgnore={(row) => void ignoreBooking(row)}
+            onRestore={(row) => void restoreBooking(row)}
+          /> : null}
         {tab === 'callbacks' ? <CallbacksView callbacks={data.callbacks} hideTest={hideTest} /> : null}
         {tab === 'recordings' ? <RecordingsView recordings={data.recordings} hideTest={hideTest} /> : null}
         {tab === 'signwell' ? <SignWellView documents={data.documents} hideTest={hideTest} /> : null}

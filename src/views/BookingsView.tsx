@@ -1,37 +1,67 @@
 import { useMemo, useState } from 'react'
 import { bookingDateKey, bookingTimeLabel, compareBookings, formatDisplayDate } from '../lib/dates'
 import { countTestRows, field, isTestRow, matchesQuery, realRows } from '../lib/fields'
+import { isIgnoredBooking, type IgnoredState } from '../lib/ignored'
 import type { BaserowRow } from '../types'
 import { CallButton, Card, EmptyState, MapButton, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
 
 type Props = {
   bookings: BaserowRow[]
   hideTest?: boolean
+  ignoredState: IgnoredState
+  onIgnore: (row: BaserowRow) => void
+  onRestore: (row: BaserowRow) => void
 }
 
-export function BookingsView({ bookings, hideTest = false }: Props) {
+export function BookingsView({ bookings, hideTest = false, ignoredState, onIgnore, onRestore }: Props) {
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('all')
   const [kind, setKind] = useState('all')
+  const [showIgnored, setShowIgnored] = useState(false)
+
+  const isIgnored = (row: BaserowRow) => isIgnoredBooking(row, ignoredState)
+  // Active batch = everything not ignored. Counts and filters below use only this.
+  const active = bookings.filter((row) => !isIgnored(row))
+  const ignoredCount = bookings.length - active.length
 
   const statuses = useMemo(() => {
-    return [...new Set(bookings.map((row) => field(row, 'Status', 'status')).filter(Boolean))].sort()
-  }, [bookings])
+    return [...new Set(active.map((row) => field(row, 'Status', 'status')).filter(Boolean))].sort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookings, ignoredState])
 
-  const testCount = countTestRows(bookings)
-  const realCount = realRows(bookings).length
+  const testCount = countTestRows(active)
+  const realCount = realRows(active).length
 
   const visible = useMemo(() => {
-    return [...bookings]
+    const pool = showIgnored ? bookings : active
+    return [...pool]
       .sort(compareBookings)
       .filter((row) => {
         if (hideTest && isTestRow(row)) return false
+        // Ignored rows have Status "Ignored"; don't let the status filter hide them.
+        if (isIgnored(row)) {
+          if (kind === 'test' && !isTestRow(row)) return false
+          if (kind === 'real' && isTestRow(row)) return false
+          return matchesQuery(
+            [
+              field(row, 'Customer_Name', 'customer_name', 'Caller_Name', 'caller_name'),
+              field(row, 'Business_Name', 'business_name'),
+              field(row, 'Phone', 'phone'),
+              field(row, 'Service_Type', 'service_type'),
+              field(row, 'Location', 'location'),
+              field(row, 'Booking_ID', 'booking_id'),
+              field(row, 'Notes', 'notes'),
+            ],
+            query,
+          )
+        }
         if (status !== 'all' && field(row, 'Status', 'status') !== status) return false
         if (kind === 'test' && !isTestRow(row)) return false
         if (kind === 'real' && isTestRow(row)) return false
         return matchesQuery(
           [
-            field(row, 'Customer_Name', 'customer_name'),
+            field(row, 'Customer_Name', 'customer_name', 'Caller_Name', 'caller_name'),
+            field(row, 'Business_Name', 'business_name'),
             field(row, 'Phone', 'phone'),
             field(row, 'Service_Type', 'service_type'),
             field(row, 'Location', 'location'),
@@ -41,7 +71,8 @@ export function BookingsView({ bookings, hideTest = false }: Props) {
           query,
         )
       })
-  }, [bookings, hideTest, kind, query, status])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookings, hideTest, kind, query, status, showIgnored, ignoredState])
 
   return (
     <section className="space-y-4">
@@ -50,6 +81,9 @@ export function BookingsView({ bookings, hideTest = false }: Props) {
           Bookings <span className="text-base font-medium text-zinc-400">({realCount} real)</span>
         </h2>
         <TestExcludedNote count={testCount} hidden={hideTest} />
+        {ignoredCount > 0 ? (
+          <span className="block text-[11px] font-medium text-zinc-500">{ignoredCount} ignored</span>
+        ) : null}
       </div>
       <SearchField value={query} onChange={setQuery} placeholder="Search name, phone, service, location" />
       <div className="flex flex-col gap-3 sm:flex-row">
@@ -67,6 +101,20 @@ export function BookingsView({ bookings, hideTest = false }: Props) {
           <option value="test">Test</option>
         </SelectField>
       </div>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          aria-pressed={showIgnored}
+          onClick={() => setShowIgnored((value) => !value)}
+          className={`min-h-11 rounded-xl border px-3 text-sm font-semibold ${
+            showIgnored
+              ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+              : 'border-zinc-700 text-zinc-200'
+          }`}
+        >
+          {showIgnored ? 'Hide ignored' : 'Show ignored'} ({ignoredCount})
+        </button>
+      </div>
 
       {visible.length === 0 ? (
         <EmptyState title="No bookings match" detail="Adjust search or filters." />
@@ -74,30 +122,57 @@ export function BookingsView({ bookings, hideTest = false }: Props) {
         <div className="space-y-3">
           {visible.map((row) => {
             const dateKey = bookingDateKey(row)
+            const ignored = isIgnored(row)
             return (
               <Card key={row.id}>
-                <div className="flex items-start justify-between gap-3">
+                <div className={`flex items-start justify-between gap-3 ${ignored ? 'opacity-60' : ''}`}>
                   <div>
                     <p className="text-sm text-emerald-300">
                       {dateKey ? formatDisplayDate(dateKey) : 'Date TBD'} · {bookingTimeLabel(row)}
                     </p>
                     <p className="text-base font-semibold text-white">
-                      {field(row, 'Customer_Name', 'customer_name') || 'Unnamed'}
+                      {field(row, 'Customer_Name', 'customer_name', 'Caller_Name', 'caller_name', 'Business_Name') ||
+                        'Unnamed'}
                     </p>
                     <p className="text-sm text-zinc-300">{field(row, 'Service_Type', 'service_type')}</p>
                     <p className="text-sm text-zinc-400">{field(row, 'Location', 'location') || 'No location'}</p>
                   </div>
                   <div className="flex flex-col items-end gap-1">
-                    <StatusBadge value={field(row, 'Status', 'status')} />
+                    {ignored ? (
+                      <span className="inline-flex rounded-full border border-zinc-500/50 bg-zinc-700/40 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-300">
+                        Ignored
+                      </span>
+                    ) : (
+                      <StatusBadge value={field(row, 'Status', 'status')} />
+                    )}
                     {isTestRow(row) ? <TestBadge /> : null}
                   </div>
                 </div>
                 {field(row, 'Notes', 'notes') ? (
                   <p className="mt-3 text-sm text-zinc-300">{field(row, 'Notes', 'notes')}</p>
                 ) : null}
-                <div className="mt-3 flex flex-wrap gap-2">
+                <div className="mt-3 flex flex-wrap items-center gap-2">
                   <CallButton phone={field(row, 'Phone', 'phone')} />
                   <MapButton location={field(row, 'Location', 'location')} />
+                  {ignored ? (
+                    <button
+                      type="button"
+                      onClick={() => onRestore(row)}
+                      aria-label="Restore booking to the active batch"
+                      className="ml-auto inline-flex min-h-11 min-w-[5.5rem] items-center justify-center rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-4 text-sm font-semibold text-emerald-200 active:bg-emerald-500/30"
+                    >
+                      Restore
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onIgnore(row)}
+                      aria-label="Ignore booking and remove it from the active batch"
+                      className="ml-auto inline-flex min-h-11 min-w-[5.5rem] items-center justify-center rounded-xl border border-zinc-600 bg-zinc-800 px-4 text-sm font-semibold text-zinc-200 active:bg-zinc-700"
+                    >
+                      Ignore
+                    </button>
+                  )}
                 </div>
               </Card>
             )
