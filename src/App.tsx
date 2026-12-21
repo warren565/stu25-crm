@@ -68,6 +68,7 @@ import {
   writeSignWellPrevStatuses,
 } from './lib/ignoredSignwell'
 import { ContactsView, type ContactDraft } from './views/ContactsView'
+import { HEARD_CALLS_EVENT, HEARD_CALLS_KEY, readHeardCalls, writeHeardCalls } from './lib/heardCalls'
 
 function initialToken(): string {
   return consumeHashToken() ?? readToken()
@@ -82,6 +83,7 @@ export default function App() {
   const [lastSync, setLastSync] = useState<Date | null>(null)
   const [tab, setTab] = useState<TabId>(() => {
     const hash = window.location.hash.replace(/^#/, '').toLowerCase()
+    if (hash === 'calls' || hash === 'recordings') return 'recordings'
     return hash === 'bills' || hash === 'signwell' || hash === 'campaigns' ? (hash as TabId) : 'overview'
   })
   const [hideTest, setHideTest] = useState(readHideTest)
@@ -91,6 +93,8 @@ export default function App() {
   const [ignoredSignWell, setIgnoredSignWell] = useState<IgnoredState>(readIgnoredSignWell)
   const [signWellIgnoreNotice, setSignWellIgnoreNotice] = useState('')
   const [contacts, setContacts] = useState<ContactMap>(readContacts)
+  // Calls inbox: ids of inbound calls Warren marked "Heard" (localStorage only, never Baserow).
+  const [heardCalls, setHeardCalls] = useState<number[]>(readHeardCalls)
   const [contactNotice, setContactNotice] = useState('')
   const nameQueueRunning = useRef(false)
   // Latest booking rows, so a queued Baserow write sees the result of the previous one.
@@ -498,19 +502,46 @@ export default function App() {
     [data, ignoredState],
   )
 
+  // Keep heard calls in step across open CRM tabs/windows.
+  useEffect(() => {
+    function sync(event?: Event) {
+      if (event instanceof StorageEvent && event.key && event.key !== HEARD_CALLS_KEY) return
+      setHeardCalls(readHeardCalls())
+    }
+    window.addEventListener('storage', sync)
+    window.addEventListener(HEARD_CALLS_EVENT, sync)
+    return () => {
+      window.removeEventListener('storage', sync)
+      window.removeEventListener(HEARD_CALLS_EVENT, sync)
+    }
+  }, [])
+
+  function changeHeardCalls(ids: number[]) {
+    writeHeardCalls(ids)
+    setHeardCalls(ids)
+  }
+
+  const heardCallSet = useMemo(() => new Set(heardCalls), [heardCalls])
+  const unheardRecordings = useMemo(
+    () => data.recordings.filter((row) => !heardCallSet.has(row.id)),
+    [data.recordings, heardCallSet],
+  )
+
   // Counts always exclude Test rows and ignored bookings, regardless of the Hide Test Rows toggle.
   const realCounts = useMemo<Partial<Record<TabId, number>>>(
     () => ({
       calendar: activeData.bookings.length - countTestRows(activeData.bookings),
       bookings: activeData.bookings.length - countTestRows(activeData.bookings),
       callbacks: data.callbacks.length - countTestRows(data.callbacks),
+      // Calls badge = unheard inbound calls only, so it drops each time a call is marked Heard.
       recordings:
-        data.recordings.filter(isInboundCall).length - countTestRows(data.recordings.filter(isInboundCall)),
+        unheardRecordings.filter(isInboundCall).length -
+        countTestRows(unheardRecordings.filter(isInboundCall)),
       signwell: data.documents.length - countTestRows(data.documents),
       leads: data.leads.length,
       contacts: contactList.length,
     }),
-    [data, activeData, contactList.length],
+    [data, activeData, contactList.length, unheardRecordings],
   )
 
   // SignWell agreements still waiting on a signature; respects the Hide Test Rows toggle.
@@ -622,7 +653,11 @@ export default function App() {
         ) : null}
 
         {tab === 'overview' ? (
-          <Overview data={activeData} hideTest={hideTest} onOpenCalendar={() => setTab('calendar')} />
+          <Overview
+            data={{ ...activeData, recordings: activeData.recordings.filter((row) => !heardCallSet.has(row.id)) }}
+            hideTest={hideTest}
+            onOpenCalendar={() => setTab('calendar')}
+          />
         ) : null}
         {tab === 'calendar' ? <CalendarView bookings={activeData.bookings} hideTest={hideTest} contacts={contacts} /> : null}
         {tab === 'bookings' ? <BookingsView
@@ -640,6 +675,8 @@ export default function App() {
             hideTest={hideTest}
             contacts={contacts}
             onRename={(row, name) => void renameCall(row, name)}
+            heardIds={heardCalls}
+            onHeardChange={changeHeardCalls}
           />
         ) : null}
         {tab === 'signwell' ? (

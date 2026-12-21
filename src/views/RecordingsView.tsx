@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { formatDuration, formatTimestamp } from '../lib/dates'
 import { countTestRows, field, isTestRow, matchesQuery, realRows } from '../lib/fields'
 import type { BaserowRow } from '../types'
 import { EditableName } from '../components/EditableName'
 import { contactNameFor, isInboundCall, rowPhone, type ContactMap } from '../lib/contacts'
+import { HEARD_CALLS_EVENT, readHeardCalls, setCallHeard, writeHeardCalls } from '../lib/heardCalls'
 import { CallButton, Card, EmptyState, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
 
 type Props = {
@@ -11,6 +12,9 @@ type Props = {
   hideTest?: boolean
   contacts?: ContactMap
   onRename?: (row: BaserowRow, name: string) => void
+  /** Heard call ids (localStorage stu25_heard_calls_v1). Managed by App when provided. */
+  heardIds?: number[]
+  onHeardChange?: (ids: number[]) => void
 }
 
 const AGENTS = ['War', 'Michelle', 'Kelly']
@@ -301,16 +305,80 @@ export function RecordingRowActions({ row, source }: { row: BaserowRow; source: 
   )
 }
 
-export function RecordingsView({ recordings: allRecordings, hideTest = false, contacts = {}, onRename }: Props) {
+/** Thumb-friendly Heard checkbox shown bottom-right of each inbound call card. */
+function HeardToggle({ heard, onChange, title }: { heard: boolean; onChange: (next: boolean) => void; title: string }) {
+  return (
+    <label
+      className={
+        'ml-auto inline-flex min-h-11 min-w-[6.5rem] cursor-pointer select-none items-center justify-center gap-2 rounded-xl border px-4 text-sm font-semibold active:opacity-80 ' +
+        (heard
+          ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+          : 'border-zinc-600 bg-zinc-800 text-zinc-200')
+      }
+      title={heard ? 'Uncheck to put this call back in your unheard inbox' : 'Mark this call as heard'}
+    >
+      <input
+        type="checkbox"
+        checked={heard}
+        onChange={(event) => onChange(event.target.checked)}
+        aria-label={(heard ? 'Heard. Mark unheard: ' : 'Mark as heard: ') + title}
+        className="h-5 w-5 shrink-0 cursor-pointer accent-emerald-500"
+      />
+      <span>Heard</span>
+    </label>
+  )
+}
+
+export function RecordingsView({
+  recordings: allRecordings,
+  hideTest = false,
+  contacts = {},
+  onRename,
+  heardIds,
+  onHeardChange,
+}: Props) {
   // Warren wants the Calls tab to show ONLY inbound calls. Outbound rows stay in Baserow, just hidden here.
   const recordings = useMemo(() => allRecordings.filter(isInboundCall), [allRecordings])
   const [query, setQuery] = useState('')
   const [agent, setAgent] = useState('all')
   const [kind, setKind] = useState('all')
   const [sort, setSort] = useState<SortMode>('playable')
+  const [showHeard, setShowHeard] = useState(false)
+  // Fallback local state when App does not manage heard ids.
+  const [localHeard, setLocalHeard] = useState<number[]>(readHeardCalls)
+  useEffect(() => {
+    if (heardIds) return
+    function sync() {
+      setLocalHeard(readHeardCalls())
+    }
+    window.addEventListener(HEARD_CALLS_EVENT, sync)
+    window.addEventListener('storage', sync)
+    return () => {
+      window.removeEventListener(HEARD_CALLS_EVENT, sync)
+      window.removeEventListener('storage', sync)
+    }
+  }, [heardIds])
+  const heard = heardIds ?? localHeard
+  const heardSet = useMemo(() => new Set(heard), [heard])
+  const isHeard = (row: BaserowRow) => heardSet.has(row.id)
+  function markHeard(row: BaserowRow, next: boolean) {
+    const updated = setCallHeard(heardIds ?? readHeardCalls(), row.id, next)
+    if (onHeardChange) onHeardChange(updated)
+    else {
+      writeHeardCalls(updated)
+      setLocalHeard(updated)
+    }
+  }
+
+  // Inbox = inbound calls not marked heard. Counts use the same population as before (real rows).
+  const unheard = recordings.filter((row) => !heardSet.has(row.id))
+  const shownRows = hideTest ? realRows(recordings) : recordings
+  const heardShownCount = shownRows.filter((row) => heardSet.has(row.id)).length
+  const unheardRealCount = realRows(unheard).length
 
   const visible = useMemo(() => {
     return recordings.filter((row) => {
+      if (!showHeard && heardSet.has(row.id)) return false
       if (hideTest && isTestRow(row)) return false
       const rowAgent = field(row, 'Agent', 'agent')
       if (agent !== 'all' && rowAgent.toLowerCase() !== agent.toLowerCase()) return false
@@ -329,7 +397,7 @@ export function RecordingsView({ recordings: allRecordings, hideTest = false, co
         query,
       )
     })
-  }, [agent, contacts, hideTest, kind, query, recordings])
+  }, [agent, contacts, heardSet, hideTest, kind, query, recordings, showHeard])
 
   const sortedVisible = useMemo(() => sortRecordings(visible, sort), [visible, sort])
 
@@ -338,9 +406,14 @@ export function RecordingsView({ recordings: allRecordings, hideTest = false, co
       <div>
         <h2 className="text-xl font-semibold text-white">
           Inbound Calls{' '}
-          <span className="text-base font-medium text-zinc-400">({realRows(recordings).length} real)</span>
+          <span className="text-base font-medium text-zinc-400" data-testid="unheard-count">
+            ({unheardRealCount} unheard)
+          </span>
         </h2>
-        <TestExcludedNote count={countTestRows(recordings)} hidden={hideTest} />
+        <TestExcludedNote count={countTestRows(unheard)} hidden={hideTest} />
+        {heardShownCount > 0 ? (
+          <span className="block text-[11px] font-medium text-zinc-500">{heardShownCount} heard</span>
+        ) : null}
       </div>
       <SearchField value={query} onChange={setQuery} placeholder="Search business, phone, agent, summary" />
       <div className="flex flex-col gap-3 sm:flex-row">
@@ -363,9 +436,38 @@ export function RecordingsView({ recordings: allRecordings, hideTest = false, co
           <option value="oldest">Oldest first</option>
         </SelectField>
       </div>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          aria-pressed={showHeard}
+          onClick={() => setShowHeard((value) => !value)}
+          className={`min-h-11 rounded-xl border px-3 text-sm font-semibold ${
+            showHeard
+              ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+              : 'border-zinc-700 text-zinc-200'
+          }`}
+        >
+          {showHeard ? 'Hide heard' : 'Show heard'} ({heardShownCount})
+        </button>
+      </div>
 
       {sortedVisible.length === 0 ? (
-        <EmptyState title="No recordings match" detail="Adjust search or filters." />
+        !showHeard && unheard.filter((row) => !(hideTest && isTestRow(row))).length === 0 && heardShownCount > 0 ? (
+          <div className="rounded-2xl border border-dashed border-emerald-500/40 bg-emerald-500/5 px-4 py-10 text-center">
+            <p className="text-2xl" aria-hidden="true">{'\u2705'}</p>
+            <p className="mt-2 text-base font-semibold text-zinc-100">All caught up — 0 unheard calls</p>
+            <p className="mt-1 text-sm text-zinc-400">Every inbound call has been marked heard.</p>
+            <button
+              type="button"
+              onClick={() => setShowHeard(true)}
+              className="mt-4 inline-flex min-h-11 items-center rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-4 text-sm font-semibold text-emerald-200"
+            >
+              Show heard ({heardShownCount})
+            </button>
+          </div>
+        ) : (
+          <EmptyState title="No recordings match" detail="Adjust search or filters." />
+        )
       ) : (
         <div className="space-y-3">
           {sortedVisible.map((row) => {
@@ -378,11 +480,12 @@ export function RecordingsView({ recordings: allRecordings, hideTest = false, co
               field(row, 'Direction', 'direction'),
               durationRaw ? formatDuration(durationRaw) : '',
             ].filter(Boolean)
+            const heardRow = isHeard(row)
             const business = field(row, 'Business_Name', 'business_name')
             const showCaller = Boolean(notes.caller && business && notes.caller !== business)
             return (
               <Card key={row.id}>
-                <div className="flex items-start justify-between gap-3">
+                <div className={heardRow ? 'flex items-start justify-between gap-3 opacity-60' : 'flex items-start justify-between gap-3'}>
                   <div className="min-w-0">
                     <div className="text-base font-semibold text-white">
                       {onRename ? (
@@ -399,6 +502,11 @@ export function RecordingsView({ recordings: allRecordings, hideTest = false, co
                     <p className="text-xs text-zinc-500">{formatTimestamp(field(row, 'Timestamp', 'timestamp', 'Recorded_At', 'recorded_at'))}</p>
                   </div>
                   <div className="flex flex-col items-end gap-1">
+                    {heardRow ? (
+                      <span className="inline-flex rounded-full border border-emerald-400/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-200">
+                        Heard
+                      </span>
+                    ) : null}
                     {status ? <StatusBadge value={status} /> : null}
                     {isTestRow(row) ? <TestBadge /> : null}
                   </div>
@@ -407,7 +515,29 @@ export function RecordingsView({ recordings: allRecordings, hideTest = false, co
                 {notes.summary ? (
                   <p className={(showCaller ? 'mt-1' : 'mt-3') + ' text-sm leading-6 text-zinc-200'}>{notes.summary}</p>
                 ) : null}
-                <RecordingRowActions row={row} source={source} />
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="min-w-0 flex-1">
+                    <RecordingRowActions row={row} source={source} />
+                  </div>
+                  <div className="mt-3 flex">
+                    <HeardToggle
+                      heard={heardRow}
+                      onChange={(next) => markHeard(row, next)}
+                      title={callTitle(row, notes, contacts)}
+                    />
+                  </div>
+                </div>
+                {heardRow ? (
+                  <div className="mt-2 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => markHeard(row, false)}
+                      className="inline-flex min-h-11 items-center rounded-xl px-3 text-sm font-semibold text-sky-300 underline underline-offset-2"
+                    >
+                      Mark unheard
+                    </button>
+                  </div>
+                ) : null}
               </Card>
             )
           })}
