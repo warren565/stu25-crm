@@ -13,7 +13,7 @@ export const PAYMENT_LINKS_EVENT = 'stu25-payment-links-changed'
 
 const BASEROW_ORIGIN = 'https://api.baserow.io'
 
-export const PAYMENT_METHODS = ['Zelle', 'Gym Payments', 'Cash', 'Card', 'Other'] as const
+export const PAYMENT_METHODS = ['Zelle', 'Jim.com', 'Cash', 'Card', 'Other'] as const
 export const PAYMENT_SERVICES = ['Website ($350)', 'Social Media ($300/mo)', 'Social Media ($250/mo)', 'Custom'] as const
 export const COLLECTION_MODES = ['Remote Link After Work', 'In-Person After Preview', 'Other'] as const
 export const PAYMENT_STATUSES = ['Paid', 'Pending', 'Partial', 'Refunded'] as const
@@ -57,6 +57,24 @@ export type PaymentInput = {
 export type PaymentLinks = { '250': string; '300': string; '350': string }
 export const LINK_SLOTS: (keyof PaymentLinks)[] = ['250', '300', '350']
 
+/** Warren's live Jim.com credit-card links (approved Dec 21, 2026). Pre-filled unless overridden with Edit. */
+export const DEFAULT_PAYMENT_LINKS: PaymentLinks = {
+  '250': 'https://pay.jim.com/warren-anthony-thompson/Ri0x-CQBHxfLaNy-250.00',
+  '300': 'https://pay.jim.com/warren-anthony-thompson/Ri0x-FBG42T4ukl-300.00',
+  '350': 'https://pay.jim.com/warren-anthony-thompson/Ri0x-a4PJbQSf6i-350.00',
+}
+export const LINK_SLOT_LABELS: Record<keyof PaymentLinks, string> = {
+  '250': 'Social Media Star Package',
+  '300': 'Social Media Premium Package',
+  '350': 'Website Basic Package',
+}
+
+/** True when a payment method is Jim.com (or the legacy "Gym Payments" label). */
+export function isJimMethod(m: string): boolean {
+  const v = (m ?? '').trim().toLowerCase()
+  return v.startsWith('jim') || v.startsWith('gym')
+}
+
 export function str(v: unknown): string {
   if (v == null) return ''
   if (typeof v === 'string') return v.trim()
@@ -93,7 +111,8 @@ function normStatus(s: string): string {
 function normMethod(s: string): string {
   const v = s.trim().toLowerCase()
   if (v === 'zelle') return 'Zelle'
-  if (v.startsWith('gym')) return 'Gym Payments'
+  // Legacy rows may still say "Gym Payments"; show them as Jim.com.
+  if (v.startsWith('gym') || v.startsWith('jim')) return 'Jim.com'
   if (v === 'cash') return 'Cash'
   if (v === 'card') return 'Card'
   return s.trim()
@@ -224,7 +243,8 @@ export async function patchPayment(
 }
 
 export function readPaymentLinks(): PaymentLinks {
-  const empty: PaymentLinks = { '250': '', '300': '', '350': '' }
+  // Start from the live Jim.com defaults; a saved https override from Edit wins.
+  const empty: PaymentLinks = { ...DEFAULT_PAYMENT_LINKS }
   try {
     const parsed = JSON.parse(localStorage.getItem(PAYMENT_LINKS_KEY) ?? '{}') as Record<string, unknown>
     for (const slot of LINK_SLOTS) {

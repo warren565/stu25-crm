@@ -3,6 +3,7 @@ import { EditableName } from '../components/EditableName'
 import {
   COLLECTION_MODES,
   LINK_SLOTS,
+  LINK_SLOT_LABELS,
   PAYMENT_LINKS_EVENT,
   PAYMENT_METHODS,
   PAYMENT_SERVICES,
@@ -11,6 +12,7 @@ import {
   createPayment,
   fetchPayments,
   formatPaidAt,
+  isJimMethod,
   money,
   patchPayment,
   readPaymentLinks,
@@ -111,7 +113,7 @@ export function PaymentsView({ token, demo }: Props) {
       pending: pending.reduce((s, p) => s + p.amountNum, 0),
       pendingCount: pending.length,
       zelle: byMethod('Zelle'),
-      gym: byMethod('Gym Payments'),
+      gym: byMethod('Jim.com'),
       cash: byMethod('Cash'),
     }
   }, [items])
@@ -122,7 +124,7 @@ export function PaymentsView({ token, demo }: Props) {
       paid: items.filter((p) => p.status === 'Paid').length,
       pending: items.filter((p) => p.status === 'Pending' || p.status === 'Partial').length,
       zelle: items.filter((p) => p.method === 'Zelle').length,
-      gym: items.filter((p) => p.method === 'Gym Payments').length,
+      gym: items.filter((p) => p.method === 'Jim.com').length,
       cash: items.filter((p) => p.method === 'Cash').length,
     }),
     [items],
@@ -134,7 +136,7 @@ export function PaymentsView({ token, demo }: Props) {
       if (filter === 'paid' && p.status !== 'Paid') return false
       if (filter === 'pending' && p.status !== 'Pending' && p.status !== 'Partial') return false
       if (filter === 'zelle' && p.method !== 'Zelle') return false
-      if (filter === 'gym' && p.method !== 'Gym Payments') return false
+      if (filter === 'gym' && p.method !== 'Jim.com') return false
       if (filter === 'cash' && p.method !== 'Cash') return false
       if (!q) return true
       return [p.clientName, p.businessName, p.phone, p.amount, p.method, p.service, p.collectionMode, p.status, p.notes, p.paymentId]
@@ -202,7 +204,7 @@ export function PaymentsView({ token, demo }: Props) {
     setFormError('')
     try {
       const slot = amount === '250.00' ? '250' : amount === '300.00' ? '300' : amount === '350.00' ? '350' : null
-      const linkUrl = form.method === 'Gym Payments' && slot ? links[slot] : ''
+      const linkUrl = isJimMethod(form.method) && slot ? links[slot] : ''
       const created = await createPayment(token, tableId, { ...form, amount, linkUrl, loggedBy: 'Warren' })
       setItems((prev) => [created, ...prev])
       setLogOpen(false)
@@ -271,7 +273,7 @@ export function PaymentsView({ token, demo }: Props) {
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-white">Payments</h2>
-          <p className="text-xs text-zinc-400">Who paid, how (Zelle · Gym Payments · Cash), and how much · private Baserow</p>
+          <p className="text-xs text-zinc-400">Who paid, how (Zelle · Jim.com · Cash), and how much · private Baserow</p>
         </div>
         <div className="flex shrink-0 gap-2">
           <button
@@ -312,7 +314,7 @@ export function PaymentsView({ token, demo }: Props) {
           Zelle {money(kpis.zelle)}
         </span>
         <span className="inline-flex min-h-9 items-center rounded-full border border-sky-400/40 bg-sky-400/10 px-3 text-xs font-bold text-sky-200">
-          Gym Payments {money(kpis.gym)}
+          Jim.com {money(kpis.gym)}
         </span>
         <span className="inline-flex min-h-9 items-center rounded-full border border-lime-400/40 bg-lime-400/10 px-3 text-xs font-bold text-lime-200">
           Cash {money(kpis.cash)}
@@ -328,7 +330,10 @@ export function PaymentsView({ token, demo }: Props) {
             return (
               <div key={slot} className="rounded-xl border border-zinc-700 bg-zinc-950 p-3">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-base font-bold text-white">{'$' + slot}</p>
+                  <div className="min-w-0">
+                    <p className="text-base font-bold text-white">{'$' + slot + '.00'}</p>
+                    <p className="truncate text-[11px] font-semibold text-zinc-400">{LINK_SLOT_LABELS[slot]}</p>
+                  </div>
                   <button
                     type="button"
                     onClick={() => startEditSlot(slot)}
@@ -364,16 +369,27 @@ export function PaymentsView({ token, demo }: Props) {
                 ) : url ? (
                   <div className="mt-2 space-y-2">
                     <p className="truncate text-xs text-zinc-400">{url}</p>
+                    <div className="flex gap-2">
                     <button
                       type="button"
                       onClick={() => void copySlot(slot)}
                       className={
-                        'min-h-11 w-full rounded-lg text-sm font-bold ' +
+                        'min-h-11 flex-1 rounded-lg text-sm font-bold ' +
                         (copiedSlot === slot ? 'bg-emerald-400 text-zinc-950' : 'bg-emerald-500 text-zinc-950')
                       }
                     >
-                      {copiedSlot === slot ? '✓ Copied!' : copiedSlot === 'fail-' + slot ? 'Copy failed' : 'Copy Link'}
+                      {copiedSlot === slot ? '✓ Copied!' : copiedSlot === 'fail-' + slot ? 'Copy failed' : 'Copy URL'}
                     </button>
+                    <a
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={'Open ' + LINK_SLOT_LABELS[slot] + ' payment link'}
+                      className="inline-flex min-h-11 flex-1 items-center justify-center rounded-lg border border-sky-400/50 bg-sky-400/10 text-sm font-bold text-sky-200"
+                    >
+                      Open ↗
+                    </a>
+                    </div>
                   </div>
                 ) : (
                   <p className="mt-2 text-xs text-zinc-500">Not linked yet — tap Edit to paste link once approved</p>
@@ -382,6 +398,7 @@ export function PaymentsView({ token, demo }: Props) {
             )
           })}
         </div>
+        <p className="mt-2 text-[11px] text-zinc-500">Credit card via Jim.com — customer pays exact listed price.</p>
       </div>
 
       {/* Filters */}
@@ -390,7 +407,7 @@ export function PaymentsView({ token, demo }: Props) {
         {pill('paid', 'Paid')}
         {pill('pending', 'Pending')}
         {pill('zelle', 'Zelle')}
-        {pill('gym', 'Gym Payments')}
+        {pill('gym', 'Jim.com')}
         {pill('cash', 'Cash')}
       </div>
 
