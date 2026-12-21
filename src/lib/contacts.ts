@@ -585,9 +585,44 @@ export function buildContacts(
     if (r.businessCleared === true) entry.business = ''
   }
 
+  // Warren's rule: no number in Contacts without a name attached. Keep a contact only when
+  // it has a real person name or a real business name (from CRM rows, a saved/edited contact,
+  // or a business name saved on this device). Naming a bare number in Texts, Calls or
+  // + Add Contact saves it as a contact, so it shows up here right away.
   return [...map.values()]
-    .filter((entry) => entry.name.trim() || entry.business.trim())
+    .filter(
+      (entry) =>
+        isRealContactName(entry.name) ||
+        isRealContactName(entry.business) ||
+        isRealContactName(readBusinessOverrideFor(entry.phone)),
+    )
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+}
+
+/**
+ * A "real" contact name / business: non-empty, not a placeholder (Unknown, Unnamed, N/A, -),
+ * and not just a phone number such as "+1 (844) 996-3776" or "(774) 322-9360".
+ */
+export function isRealContactName(value: string | undefined): boolean {
+  const t = (value ?? '').trim()
+  if (!t) return false
+  if (/^(unknown|unknown caller|unnamed|unnamed customer|n\/a|na|none|null|no name|-|--|—)$/i.test(t)) return false
+  const digits = t.replace(/\D/g, '')
+  if (digits.length >= 7 && /^[+\d\s().\-]+$/.test(t)) return false
+  return true
+}
+
+function readBusinessOverrideFor(key: string): string {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem('stu25_business_overrides_v1') ?? '{}')
+    if (parsed && typeof parsed === 'object') {
+      const v = (parsed as Record<string, unknown>)['contact:' + key]
+      return typeof v === 'string' ? v : ''
+    }
+  } catch {
+    // Ignore.
+  }
+  return ''
 }
 
 export const NAME_QUEUE_KEY = 'stu25_contact_name_queue_v1'
