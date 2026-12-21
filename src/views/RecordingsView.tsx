@@ -226,12 +226,24 @@ function sortRecordings(rows: BaserowRow[], mode: SortMode): BaserowRow[] {
 
 function RecordingRowActions({ row, source }: { row: BaserowRow; source: RecordingSource }) {
   const [open, setOpen] = useState(false)
-  const playable = source.kind === 'audio' || source.kind === 'drive'
+  // Google Drive previews inside an iframe fail on iPhone Safari (third-party cookies blocked,
+  // Google shows "400 malformed request"), so Drive recordings open directly in a new tab.
   return (
     <>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <CallButton phone={field(row, 'Phone', 'phone', 'Caller_Phone', 'caller_phone')} />
-        {playable ? (
+        {source.kind === 'drive' ? (
+          <a
+            href={source.open}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-emerald-500 px-4 text-sm font-semibold text-zinc-950"
+          >
+            <span aria-hidden="true">{'\u25b6'}</span>
+            Play Recording
+          </a>
+        ) : null}
+        {source.kind === 'audio' ? (
           <button
             type="button"
             aria-expanded={open}
@@ -279,16 +291,6 @@ function RecordingRowActions({ row, source }: { row: BaserowRow; source: Recordi
         </audio>
       ) : null}
       {open && source.kind === 'audio' ? <PlaybackFallback source={source} /> : null}
-      {open && source.kind === 'drive' ? (
-        <iframe
-          id={'recording-player-' + row.id}
-          title="Call recording"
-          src={source.src}
-          allow="autoplay; encrypted-media"
-          className="mt-3 h-24 w-full rounded-xl border border-zinc-800 bg-zinc-900 sm:h-28"
-        />
-      ) : null}
-      {open && source.kind === 'drive' ? <PlaybackFallback source={source} /> : null}
     </>
   )
 }
