@@ -54,6 +54,176 @@ export function recordingSource(row: BaserowRow): RecordingSource {
   return { kind: 'none' }
 }
 
+/** Keys in Notes that are purely technical metadata and must never be shown. */
+const TECHNICAL_KEYS = new Set([
+  'room',
+  'twilio_recording',
+  'twilio_call_sid',
+  'recording_sid',
+  'call_sid',
+  'source',
+  'sip',
+  'sip_call_id',
+  'local_path',
+  'path',
+  'session',
+  'job',
+  'agent',
+  'direction',
+])
+
+const TECHNICAL_TOKEN_RE =
+  /(\bRE[0-9a-f]{6,}\b|\bCA[0-9a-f]{6,}\b|\bREtest\b|\bCAdirect\b|\bCAhit\b|twilio recording|\/workspace\/\S*|\/home\/\S*|\bsip_\S+|\broom=\S+)/i
+
+const OUTCOME_LABELS: Record<string, string> = {
+  completed: 'Completed',
+  completed_callee_left: 'Completed',
+  completed_caller_left: 'Completed',
+  completed_self_hangup: 'Completed',
+  voicemail: 'Voicemail',
+  no_answer: 'No Answer',
+  noanswer: 'No Answer',
+  busy: 'Busy',
+  failed: 'Failed',
+  booked: 'Booked',
+  callback: 'Callback',
+  cancelled: 'Cancelled',
+  canceled: 'Cancelled',
+}
+
+export type ParsedCallNotes = {
+  outcome: string
+  caller: string
+  summary: string
+}
+
+function humanizeOutcome(value: string): string {
+  const key = value.trim().toLowerCase().split(':')[0].replace(/[\s-]+/g, '_')
+  if (!key) return ''
+  if (OUTCOME_LABELS[key]) return OUTCOME_LABELS[key]
+  if (key.startsWith('completed')) return 'Completed'
+  const words = key.replace(/_/g, ' ').trim()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+function looksTechnical(text: string): boolean {
+  return TECHNICAL_TOKEN_RE.test(text) || /^[a-z_]+=/i.test(text.trim())
+}
+
+/** Split Notes into a readable outcome, caller name, and any human-written summary. */
+export function parseCallNotes(raw: string): ParsedCallNotes {
+  let outcome = ''
+  let caller = ''
+  const human: string[] = []
+  const parts = raw
+    .split(/\s*[;|\n]\s*/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+  for (const part of parts) {
+    const kv = part.match(/^([A-Za-z_][A-Za-z0-9_ ]*)\s*=\s*(.*)$/)
+    if (kv) {
+      const key = kv[1].trim().toLowerCase().replace(/\s+/g, '_')
+      const value = kv[2].trim()
+      if (key === 'outcome') {
+        if (!outcome) outcome = humanizeOutcome(value)
+        continue
+      }
+      if (key === 'caller' || key === 'caller_name') {
+        if (!caller && value && !looksTechnical(value)) caller = value
+        continue
+      }
+      if (TECHNICAL_KEYS.has(key) || key.startsWith('twilio') || key.startsWith('sip')) continue
+      // Unknown key=value pairs are metadata too; skip them.
+      continue
+    }
+    if (looksTechnical(part)) continue
+    human.push(part)
+  }
+  return { outcome, caller, summary: human.join(' · ') }
+}
+
+export function formatPhoneDisplay(phone: string): string {
+  const digits = phone.replace(/\D/g, '')
+  const ten = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits
+  if (ten.length === 10) return '(' + ten.slice(0, 3) + ') ' + ten.slice(3, 6) + '-' + ten.slice(6)
+  return phone.trim()
+}
+
+function callTitle(row: BaserowRow, notes: ParsedCallNotes): string {
+  const business = field(row, 'Business_Name', 'business_name')
+  if (business) return business
+  if (notes.caller) return notes.caller
+  const phone = formatPhoneDisplay(field(row, 'Phone', 'phone', 'Caller_Phone', 'caller_phone'))
+  const direction = field(row, 'Direction', 'direction').toLowerCase()
+  if (direction.includes('inbound')) return phone ? 'Inbound Call \u2014 ' + phone : 'Inbound Call'
+  if (direction.includes('outbound')) return phone ? 'Outbound Call \u2014 ' + phone : 'Outbound Call'
+  return phone || 'Call'
+}
+
+function PlaybackFallback({ source }: { source: RecordingSource }) {
+  if (source.kind !== 'audio' && source.kind !== 'drive') return null
+  return (
+    <p className="mt-2 text-xs text-zinc-500">
+      Having trouble playing?{' '}
+      <a
+        href={source.open}
+        target="_blank"
+        rel="noreferrer"
+        className="text-sky-300/90 underline underline-offset-2"
+      >
+        {source.kind === 'drive' ? 'Open in Drive' : 'Open recording'}
+      </a>
+    </p>
+  )
+}
+
+function isPlayable(row: BaserowRow): boolean {
+  const kind = recordingSource(row).kind
+  return kind === 'audio' || kind === 'drive'
+}
+
+function recordedTime(row: BaserowRow): number | null {
+  const raw = field(row, 'Timestamp', 'timestamp', 'Recorded_At', 'recorded_at')
+  if (!raw) return null
+  // Baserow stores naive UTC timestamps; treat them as UTC so ordering is consistent.
+  const normalized = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(raw) ? raw.replace(' ', 'T') + 'Z' : raw
+  const t = new Date(normalized).getTime()
+  return Number.isNaN(t) ? null : t
+}
+
+type SortMode = 'playable' | 'latest' | 'oldest'
+
+/** Newest first by Recorded_At; ties or missing timestamps fall back to descending id. */
+function compareNewestFirst(a: BaserowRow, b: BaserowRow): number {
+  const ta = recordedTime(a)
+  const tb = recordedTime(b)
+  if (ta != null && tb != null && ta !== tb) return tb - ta
+  if (ta == null && tb != null) return 1
+  if (ta != null && tb == null) return -1
+  return b.id - a.id
+}
+
+function compareOldestFirst(a: BaserowRow, b: BaserowRow): number {
+  const ta = recordedTime(a)
+  const tb = recordedTime(b)
+  if (ta != null && tb != null && ta !== tb) return ta - tb
+  if (ta == null && tb != null) return 1
+  if (ta != null && tb == null) return -1
+  return a.id - b.id
+}
+
+function sortRecordings(rows: BaserowRow[], mode: SortMode): BaserowRow[] {
+  const sorted = [...rows]
+  if (mode === 'oldest') return sorted.sort(compareOldestFirst)
+  if (mode === 'latest') return sorted.sort(compareNewestFirst)
+  return sorted.sort((a, b) => {
+    const pa = isPlayable(a) ? 0 : 1
+    const pb = isPlayable(b) ? 0 : 1
+    if (pa !== pb) return pa - pb
+    return compareNewestFirst(a, b)
+  })
+}
+
 function RecordingRowActions({ row, source }: { row: BaserowRow; source: RecordingSource }) {
   const [open, setOpen] = useState(false)
   const playable = source.kind === 'audio' || source.kind === 'drive'
@@ -73,31 +243,22 @@ function RecordingRowActions({ row, source }: { row: BaserowRow; source: Recordi
             {open ? 'Hide Player' : 'Play Recording'}
           </button>
         ) : null}
-        {source.kind === 'drive' ? (
-          <a
-            href={source.open}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex min-h-11 items-center rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 text-sm font-semibold text-sky-200"
-          >
-            Open in Drive
-          </a>
-        ) : source.kind === 'audio' || source.kind === 'link' ? (
-          <a
-            href={source.open}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex min-h-11 items-center rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 text-sm font-semibold text-sky-200"
-          >
-            Open recording
-          </a>
-        ) : source.kind === 'local' ? (
+        {source.kind === 'local' ? (
           <span className="inline-flex min-h-11 items-center text-sm text-zinc-500">
             Stored on the Stu 25 computer only (no web link yet)
           </span>
-        ) : (
+        ) : source.kind === 'link' ? (
+          <a
+            href={source.open}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex min-h-11 items-center text-sm font-semibold text-sky-300 underline underline-offset-2"
+          >
+            Open recording
+          </a>
+        ) : source.kind === 'none' ? (
           <span className="inline-flex min-h-11 items-center text-sm text-zinc-500">No recording URL</span>
-        )}
+        ) : null}
       </div>
       {open && source.kind === 'audio' ? (
         <audio
@@ -117,6 +278,7 @@ function RecordingRowActions({ row, source }: { row: BaserowRow; source: Recordi
           </a>
         </audio>
       ) : null}
+      {open && source.kind === 'audio' ? <PlaybackFallback source={source} /> : null}
       {open && source.kind === 'drive' ? (
         <iframe
           id={'recording-player-' + row.id}
@@ -126,6 +288,7 @@ function RecordingRowActions({ row, source }: { row: BaserowRow; source: Recordi
           className="mt-3 h-24 w-full rounded-xl border border-zinc-800 bg-zinc-900 sm:h-28"
         />
       ) : null}
+      {open && source.kind === 'drive' ? <PlaybackFallback source={source} /> : null}
     </>
   )
 }
@@ -134,6 +297,7 @@ export function RecordingsView({ recordings, hideTest = false }: Props) {
   const [query, setQuery] = useState('')
   const [agent, setAgent] = useState('all')
   const [kind, setKind] = useState('all')
+  const [sort, setSort] = useState<SortMode>('playable')
 
   const visible = useMemo(() => {
     return recordings.filter((row) => {
@@ -146,14 +310,18 @@ export function RecordingsView({ recordings, hideTest = false }: Props) {
         [
           field(row, 'Business_Name', 'business_name'),
           field(row, 'Phone', 'phone', 'Caller_Phone', 'caller_phone'),
-          field(row, 'Summary', 'summary', 'Notes', 'notes'),
+          (() => {
+            const parsed = parseCallNotes(field(row, 'Summary', 'summary', 'Notes', 'notes'))
+            return [parsed.summary, parsed.caller, parsed.outcome].join(' ')
+          })(),
           field(row, 'Agent', 'agent'),
-          field(row, 'Call_SID', 'call_sid'),
         ],
         query,
       )
     })
   }, [agent, hideTest, kind, query, recordings])
+
+  const sortedVisible = useMemo(() => sortRecordings(visible, sort), [visible, sort])
 
   return (
     <section className="space-y-4">
@@ -179,33 +347,46 @@ export function RecordingsView({ recordings, hideTest = false }: Props) {
           <option value="real">Real</option>
           <option value="test">Test</option>
         </SelectField>
+        <SelectField label="Sort" value={sort} onChange={(value) => setSort(value as SortMode)}>
+          <option value="playable">Playable first (latest)</option>
+          <option value="latest">Latest calls</option>
+          <option value="oldest">Oldest first</option>
+        </SelectField>
       </div>
 
-      {visible.length === 0 ? (
+      {sortedVisible.length === 0 ? (
         <EmptyState title="No recordings match" detail="Adjust search or filters." />
       ) : (
         <div className="space-y-3">
-          {visible.map((row) => {
+          {sortedVisible.map((row) => {
             const source = recordingSource(row)
+            const notes = parseCallNotes(field(row, 'Summary', 'summary', 'Notes', 'notes'))
+            const status = notes.outcome || field(row, 'Status', 'status')
+            const durationRaw = field(row, 'Duration', 'duration', 'Duration_Sec', 'duration_sec')
+            const meta = [
+              field(row, 'Agent', 'agent'),
+              field(row, 'Direction', 'direction'),
+              durationRaw ? formatDuration(durationRaw) : '',
+            ].filter(Boolean)
+            const business = field(row, 'Business_Name', 'business_name')
+            const showCaller = Boolean(notes.caller && business && notes.caller !== business)
             return (
               <Card key={row.id}>
                 <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-base font-semibold text-white">
-                      {field(row, 'Business_Name', 'business_name') || 'Unknown business'}
-                    </p>
-                    <p className="text-sm text-zinc-400">
-                      {field(row, 'Agent', 'agent') || 'Unassigned'} · {field(row, 'Direction', 'direction') || 'call'} ·{' '}
-                      {formatDuration(field(row, 'Duration', 'duration', 'Duration_Sec', 'duration_sec'))}
-                    </p>
+                  <div className="min-w-0">
+                    <p className="text-base font-semibold text-white">{callTitle(row, notes)}</p>
+                    {meta.length > 0 ? <p className="text-sm capitalize text-zinc-400">{meta.join(' · ')}</p> : null}
                     <p className="text-xs text-zinc-500">{formatTimestamp(field(row, 'Timestamp', 'timestamp', 'Recorded_At', 'recorded_at'))}</p>
                   </div>
                   <div className="flex flex-col items-end gap-1">
-                    <StatusBadge value={field(row, 'Status', 'status')} />
+                    {status ? <StatusBadge value={status} /> : null}
                     {isTestRow(row) ? <TestBadge /> : null}
                   </div>
                 </div>
-                <p className="mt-3 text-sm leading-6 text-zinc-200">{field(row, 'Summary', 'summary', 'Notes', 'notes') || 'No summary'}</p>
+                {showCaller ? <p className="mt-3 text-sm text-zinc-300">Caller: {notes.caller}</p> : null}
+                {notes.summary ? (
+                  <p className={(showCaller ? 'mt-1' : 'mt-3') + ' text-sm leading-6 text-zinc-200'}>{notes.summary}</p>
+                ) : null}
                 <RecordingRowActions row={row} source={source} />
               </Card>
             )
