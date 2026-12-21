@@ -52,10 +52,9 @@ export function isIgnoredSignWell(row: BaserowRow, state: IgnoredState): boolean
 
 export function reconcileIgnoredSignWell(state: IgnoredState, documents: BaserowRow[]): IgnoredState {
   const byId = new Map(documents.map((row) => [row.id, row]))
-  const ignored = state.ignored.filter((id) => {
-    const row = byId.get(id)
-    return !row || !hasIgnoredStatus(row)
-  })
+  // Keep local ignored ids after Baserow agrees, so a later sync reset cannot un-ignore
+  // the agreement on this device (same rule as ignored bookings). Only Restore removes an id.
+  const ignored = state.ignored
   const restored = state.restored.filter((id) => {
     const row = byId.get(id)
     return !row || hasIgnoredStatus(row)

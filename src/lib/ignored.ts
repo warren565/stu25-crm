@@ -80,13 +80,17 @@ export function markRestored(state: IgnoredState, id: number, baserowStillIgnore
   }
 }
 
-/** Drop local entries that Baserow already reflects, so other devices' changes win later. */
+/**
+ * Reconcile the local mirror with Baserow.
+ *
+ * Local `ignored` ids are kept even after Baserow shows Status = "Ignored": they are
+ * this device's durable record of "Warren ignored this". If a background sync later
+ * rewrites Status back to "confirmed", the booking stays hidden here and the CRM
+ * re-applies "Ignored" to Baserow (see ignoredIdsToReapply). Only Restore removes an id.
+ */
 export function reconcileIgnored(state: IgnoredState, bookings: BaserowRow[]): IgnoredState {
   const byId = new Map(bookings.map((row) => [row.id, row]))
-  const ignored = state.ignored.filter((id) => {
-    const row = byId.get(id)
-    return !row || !hasIgnoredStatus(row)
-  })
+  const ignored = state.ignored
   const restored = state.restored.filter((id) => {
     const row = byId.get(id)
     return !row || hasIgnoredStatus(row)
@@ -131,4 +135,17 @@ export function writePrevStatuses(map: Record<string, string>): void {
   } catch {
     // Ignore.
   }
+}
+
+/**
+ * Rows this device ignored whose Baserow Status is no longer "Ignored" (e.g. a server
+ * sync reset it). The CRM writes "Ignored" back for these so every device agrees.
+ * Rows restored on this device are never re-applied.
+ */
+export function ignoredIdsToReapply(state: IgnoredState, rows: BaserowRow[]): number[] {
+  if (state.ignored.length === 0) return []
+  const wanted = new Set(state.ignored)
+  return rows
+    .filter((row) => wanted.has(row.id) && !state.restored.includes(row.id) && !hasIgnoredStatus(row))
+    .map((row) => row.id)
 }

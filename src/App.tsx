@@ -12,7 +12,14 @@ import {
 } from './lib/emails'
 import { CONTACTS_EVENT as CONTACTS_EVENT_FOR_EMAIL } from './lib/contacts'
 import { buildDemoData } from './data/demo'
-import { fetchCrmData, updateBookingStatus, updateBusinessName, updateRecordingName, updateSignWellStatus } from './lib/baserow'
+import {
+  updateBookingStatusAndNotes,
+  fetchCrmData,
+  updateBookingStatus,
+  updateBusinessName,
+  updateRecordingName,
+  updateSignWellStatus,
+} from './lib/baserow'
 import {
   CONTACTS_EVENT,
   buildContacts,
@@ -34,10 +41,19 @@ import {
 } from './lib/contacts'
 import { formatPacificStamp } from './lib/dates'
 import { countTestRows, field, isTestRow } from './lib/fields'
+import {
+  IGNORED_AT_BOOKINGS_KEY,
+  IGNORED_AT_SIGNWELL_KEY,
+  clearIgnoredAt,
+  setIgnoredAt,
+  stripIgnoredAtMarker,
+  withIgnoredAtMarker,
+} from './lib/ignoredAt'
 import { countPendingSignature } from './lib/signwell'
 import {
   activeBookings,
   hasIgnoredStatus,
+  ignoredIdsToReapply,
   markIgnored,
   markRestored,
   readIgnoredState,
@@ -152,12 +168,19 @@ export default function App() {
       writePrevStatuses({ ...readPrevStatuses(), [String(row.id)]: current })
     }
     saveIgnored(markIgnored(ignoredState, row.id))
+    setIgnoredAt(IGNORED_AT_BOOKINGS_KEY, row.id)
     setIgnoreNotice('')
     if (demo || !token) return
+    const rawNotes = typeof row.Notes === 'string' ? row.Notes : field(row, 'Notes', 'notes')
+    const ignoredNotes = withIgnoredAtMarker(rawNotes)
     await enqueueWrite(row.id, async () => {
       try {
-        await updateBookingStatus(token, row.id, 'Ignored')
+        await updateBookingStatusAndNotes(token, row.id, 'Ignored', ignoredNotes)
         setLocalBookingStatus(row.id, 'Ignored')
+        setData((current) => ({
+          ...current,
+          bookings: current.bookings.map((item) => (item.id === row.id ? { ...item, Notes: ignoredNotes } : item)),
+        }))
       } catch {
         setIgnoreNotice(
           'Ignored on this device. Baserow could not be updated, so other devices may still show this booking.',
@@ -170,6 +193,7 @@ export default function App() {
     const prevMap = readPrevStatuses()
     const previous = prevMap[String(row.id)] || 'confirmed'
     saveIgnored(markRestored(ignoredState, row.id, true))
+    clearIgnoredAt(IGNORED_AT_BOOKINGS_KEY, row.id)
     setIgnoreNotice('')
     const forgetPrev = () => {
       const map = readPrevStatuses()
@@ -196,7 +220,17 @@ export default function App() {
         return
       }
       try {
-        await updateBookingStatus(token, row.id, previous)
+        const latestNotes = typeof latest.Notes === 'string' ? latest.Notes : field(latest, 'Notes', 'notes')
+        const cleanNotes = stripIgnoredAtMarker(latestNotes)
+        if (cleanNotes !== latestNotes) {
+          await updateBookingStatusAndNotes(token, row.id, previous, cleanNotes)
+          setData((current) => ({
+            ...current,
+            bookings: current.bookings.map((item) => (item.id === row.id ? { ...item, Notes: cleanNotes } : item)),
+          }))
+        } else {
+          await updateBookingStatus(token, row.id, previous)
+        }
         setLocalBookingStatus(row.id, previous)
         clearRestoredFlag()
         forgetPrev()
@@ -235,6 +269,7 @@ export default function App() {
       writeSignWellPrevStatuses({ ...readSignWellPrevStatuses(), [String(row.id)]: current })
     }
     saveIgnoredSignWell(markIgnored(ignoredSignWell, row.id))
+    setIgnoredAt(IGNORED_AT_SIGNWELL_KEY, row.id)
     setSignWellIgnoreNotice('')
     if (demo || !token) return
     await enqueueSignWellWrite(row.id, async () => {
@@ -253,6 +288,7 @@ export default function App() {
     const prevMap = readSignWellPrevStatuses()
     const previous = prevMap[String(row.id)] || 'pending'
     saveIgnoredSignWell(markRestored(ignoredSignWell, row.id, true))
+    clearIgnoredAt(IGNORED_AT_SIGNWELL_KEY, row.id)
     setSignWellIgnoreNotice('')
     const forgetPrev = () => {
       const map = readSignWellPrevStatuses()
@@ -627,6 +663,70 @@ export default function App() {
     })
   }, [data.bookings])
 
+  // Self-heal: if a booking this device ignored no longer says Status "Ignored" in Baserow
+  // (a server sync reset it), write "Ignored" back so it stays hidden on every device.
+  const reapplyRunning = useRef(false)
+  const reapplyFailed = useRef(new Set<number>())
+  useEffect(() => {
+    if (demo || !token || data.bookings.length === 0 || reapplyRunning.current) return
+    const ids = ignoredIdsToReapply(ignoredState, data.bookings).filter((id) => !reapplyFailed.current.has(id))
+    if (ids.length === 0) return
+    reapplyRunning.current = true
+    void (async () => {
+      try {
+        for (const id of ids) {
+          await enqueueWrite(id, async () => {
+            // Re-check: Warren may have restored it while this waited in the queue.
+            const latest = readIgnoredState()
+            const row = bookingsRef.current.find((item) => item.id === id)
+            if (!row || !latest.ignored.includes(id) || latest.restored.includes(id) || hasIgnoredStatus(row)) return
+            try {
+              await updateBookingStatus(token, id, 'Ignored')
+              setLocalBookingStatus(id, 'Ignored')
+            } catch {
+              reapplyFailed.current.add(id)
+            }
+          })
+        }
+      } finally {
+        reapplyRunning.current = false
+      }
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.bookings, ignoredState, demo, token])
+
+  // Same self-heal for ignored SignWell agreements.
+  const reapplySignWellRunning = useRef(false)
+  const reapplySignWellFailed = useRef(new Set<number>())
+  useEffect(() => {
+    if (demo || !token || data.documents.length === 0 || reapplySignWellRunning.current) return
+    const ids = ignoredIdsToReapply(ignoredSignWell, data.documents).filter(
+      (id) => !reapplySignWellFailed.current.has(id),
+    )
+    if (ids.length === 0) return
+    reapplySignWellRunning.current = true
+    void (async () => {
+      try {
+        for (const id of ids) {
+          await enqueueSignWellWrite(id, async () => {
+            const latest = readIgnoredSignWell()
+            const row = documentsRef.current.find((item) => item.id === id)
+            if (!row || !latest.ignored.includes(id) || latest.restored.includes(id) || hasIgnoredStatus(row)) return
+            try {
+              await updateSignWellStatus(token, id, 'Ignored')
+              setLocalDocumentStatus(id, 'Ignored')
+            } catch {
+              reapplySignWellFailed.current.add(id)
+            }
+          })
+        }
+      } finally {
+        reapplySignWellRunning.current = false
+      }
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.documents, ignoredSignWell, demo, token])
+
   // Keep other open tabs/windows of the CRM in step with local ignore changes.
   useEffect(() => {
     function onStorage() {
@@ -708,11 +808,14 @@ export default function App() {
       recordings:
         unheardRecordings.filter(isInboundCall).length -
         countTestRows(unheardRecordings.filter(isInboundCall)),
-      signwell: data.documents.length - countTestRows(data.documents),
+      // SignWell badge = documents that are not ignored (Baserow Status "Ignored" or ignored on this device).
+      signwell:
+        data.documents.filter((row) => !isIgnoredSignWell(row, ignoredSignWell)).length -
+        countTestRows(data.documents.filter((row) => !isIgnoredSignWell(row, ignoredSignWell))),
       leads: data.leads.length,
       contacts: contactList.length,
     }),
-    [data, activeData, contactList.length, unheardRecordings],
+    [data, activeData, contactList.length, unheardRecordings, ignoredSignWell],
   )
 
   // SignWell agreements still waiting on a signature; respects the Hide Test Rows toggle.

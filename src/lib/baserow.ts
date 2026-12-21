@@ -250,3 +250,33 @@ export async function updateBusinessName(
     throw new Error('Baserow update failed (' + response.status + ').')
   }
 }
+
+/**
+ * Update a booking's Status and Notes together (Ignore writes the [ignored_at:YYYY-MM-DD]
+ * marker into Notes; Restore removes it). Throws on failure.
+ */
+export async function updateBookingStatusAndNotes(
+  rawToken: string,
+  rowId: number,
+  status: string,
+  notes: string,
+): Promise<void> {
+  const token = cleanToken(rawToken)
+  if (!token) throw new Error('No Baserow token.')
+  const url =
+    BASEROW_ORIGIN + '/api/database/rows/table/' + TABLES.bookings + '/' + rowId + '/?user_field_names=true'
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: 'PATCH',
+      headers: { Authorization: 'Token ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ Status: status, Notes: notes }),
+      cache: 'no-store',
+    })
+  } catch {
+    throw new Error('Could not reach Baserow.')
+  }
+  if (!response.ok) {
+    throw new Error('Baserow update failed (' + response.status + ').')
+  }
+}

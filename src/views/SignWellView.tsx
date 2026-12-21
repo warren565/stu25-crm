@@ -262,6 +262,9 @@ export function SignWellView({
           </button>
         </div>
       ) : null}
+      {showIgnored && ignoredCount > 0 ? (
+        <p className="text-[11px] text-zinc-500">Ignored items auto-delete after 14 days.</p>
+      ) : null}
 
       {visible.length === 0 ? (
         filter === 'pending' && !query.trim() ? (

@@ -5,6 +5,7 @@ import { isIgnoredBooking, type IgnoredState } from '../lib/ignored'
 import type { BaserowRow } from '../types'
 import { contactNameFor, rowPhone, type ContactMap } from '../lib/contacts'
 import { BusinessNameLine, type BusinessEditHandler, type BusinessOverrides } from '../components/BusinessName'
+import { displayNotes } from '../lib/ignoredAt'
 import { CallButton, Card, EmptyState, MapButton, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
 
 type Props = {
@@ -121,6 +122,9 @@ export function BookingsView({ bookings, hideTest = false, ignoredState, onIgnor
           {showIgnored ? 'Hide ignored' : 'Show ignored'} ({ignoredCount})
         </button>
       </div>
+      {showIgnored && ignoredCount > 0 ? (
+        <p className="text-[11px] text-zinc-500">Ignored items auto-delete after 14 days.</p>
+      ) : null}
 
       {visible.length === 0 ? (
         <EmptyState title="No bookings match" detail="Adjust search or filters." />
@@ -162,8 +166,8 @@ export function BookingsView({ bookings, hideTest = false, ignoredState, onIgnor
                     {isTestRow(row) ? <TestBadge /> : null}
                   </div>
                 </div>
-                {field(row, 'Notes', 'notes') ? (
-                  <p className="mt-3 text-sm text-zinc-300">{field(row, 'Notes', 'notes')}</p>
+                {displayNotes(row) ? (
+                  <p className="mt-3 text-sm text-zinc-300">{displayNotes(row)}</p>
                 ) : null}
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <CallButton phone={field(row, 'Phone', 'phone')} />

@@ -1,3 +1,4 @@
+import { displayNotes } from '../lib/ignoredAt'
 import { useMemo, useState } from 'react'
 import {
   addDays,
@@ -156,8 +157,8 @@ export function CalendarView({ bookings, hideTest = false, contacts = {} }: Prop
                   {isTestRow(row) ? <TestBadge /> : null}
                 </div>
               </div>
-              {field(row, 'Notes', 'notes') ? (
-                <p className="mt-3 text-sm leading-6 text-zinc-300">{field(row, 'Notes', 'notes')}</p>
+              {displayNotes(row) ? (
+                <p className="mt-3 text-sm leading-6 text-zinc-300">{displayNotes(row)}</p>
               ) : null}
               <div className="mt-3 flex flex-wrap gap-2">
                 <CallButton phone={field(row, 'Phone', 'phone')} />
