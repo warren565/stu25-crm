@@ -230,7 +230,7 @@ function sortRecordings(rows: BaserowRow[], mode: SortMode): BaserowRow[] {
   })
 }
 
-function RecordingRowActions({ row, source }: { row: BaserowRow; source: RecordingSource }) {
+export function RecordingRowActions({ row, source }: { row: BaserowRow; source: RecordingSource }) {
   const [open, setOpen] = useState(false)
   // Google Drive previews inside an iframe fail on iPhone Safari (third-party cookies blocked,
   // Google shows "400 malformed request"), so Drive recordings open directly in a new tab.

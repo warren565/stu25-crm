@@ -1,0 +1,543 @@
+import { useEffect, useMemo, useState } from 'react'
+import { formatDuration, formatTimestamp, pacificDateKey } from '../lib/dates'
+import { countTestRows, field, isTestRow } from '../lib/fields'
+import {
+  buildCampaigns,
+  formatCampaignDate,
+  newCampaignId,
+  normalizeAgent,
+  normalizeStatus,
+  readCampaignsState,
+  writeCampaignsState,
+  type Campaign,
+  type CampaignAgent,
+  type CampaignStatus,
+  type CampaignView,
+  type CampaignsLocalState,
+} from '../lib/campaigns'
+import type { BaserowRow } from '../types'
+import { contactNameFor, rowPhone, type ContactMap } from '../lib/contacts'
+import { Card, EmptyState, StatusBadge, TestBadge } from '../components/ui'
+import {
+  RecordingRowActions,
+  callTitle,
+  formatPhoneDisplay,
+  parseCallNotes,
+  recordingSource,
+} from './RecordingsView'
+
+type Props = {
+  recordings: BaserowRow[]
+  bookings: BaserowRow[]
+  hideTest?: boolean
+  contacts?: ContactMap
+}
+
+const AGENTS: CampaignAgent[] = ['Kelly', 'War', 'Team']
+const STATUSES: CampaignStatus[] = ['Planned', 'Active', 'Completed']
+
+function AgentBadge({ agent }: { agent: string }) {
+  const tone =
+    agent === 'Kelly'
+      ? 'border-fuchsia-400/50 bg-fuchsia-400/15 text-fuchsia-200'
+      : agent === 'War'
+        ? 'border-sky-400/50 bg-sky-400/15 text-sky-200'
+        : 'border-zinc-500/50 bg-zinc-700/40 text-zinc-200'
+  return (
+    <span className={'inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ' + tone}>
+      {agent}
+    </span>
+  )
+}
+
+function CampaignStatusPill({ status }: { status: CampaignStatus }) {
+  const tone =
+    status === 'Completed'
+      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+      : status === 'Active'
+        ? 'border-sky-500/40 bg-sky-500/15 text-sky-300'
+        : 'border-amber-400/50 bg-amber-400/15 text-amber-200'
+  return (
+    <span className={'inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ' + tone}>
+      {status}
+    </span>
+  )
+}
+
+function Kpi({ label, value }: { label: string; value: number | string }) {
+  return (
+    <div className="rounded-2xl border border-zinc-800 bg-zinc-900 px-3 py-3">
+      <p className="text-2xl font-bold text-white">{value}</p>
+      <p className="mt-0.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">{label}</p>
+    </div>
+  )
+}
+
+function Metric({ label, value }: { label: string; value: string | number }) {
+  return (
+    <div className="rounded-xl bg-zinc-950/60 px-2 py-2 text-center">
+      <p className="text-base font-bold text-white">{value}</p>
+      <p className="text-[10px] font-semibold uppercase tracking-wide text-zinc-400">{label}</p>
+    </div>
+  )
+}
+
+const inputClass =
+  'min-h-11 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-sm text-white placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none'
+
+type FormValues = {
+  name: string
+  agent: CampaignAgent
+  status: CampaignStatus
+  date: string
+  targetCalls: string
+  leadsGenerated: string
+  bookingsGenerated: string
+  summary: string
+  notes: string
+}
+
+function emptyForm(): FormValues {
+  return {
+    name: '',
+    agent: 'Kelly',
+    status: 'Planned',
+    date: pacificDateKey(),
+    targetCalls: '10',
+    leadsGenerated: '0',
+    bookingsGenerated: '0',
+    summary: '',
+    notes: '',
+  }
+}
+
+function formFrom(c: Campaign): FormValues {
+  return {
+    name: c.name,
+    agent: c.agent,
+    status: c.status,
+    date: c.date,
+    targetCalls: String(c.targetCalls),
+    leadsGenerated: String(c.leadsGenerated),
+    bookingsGenerated: String(c.bookingsGenerated),
+    summary: c.summary,
+    notes: c.notes,
+  }
+}
+
+function CampaignForm({
+  title,
+  initial,
+  showCounts,
+  onCancel,
+  onSave,
+}: {
+  title: string
+  initial: FormValues
+  showCounts: boolean
+  onCancel: () => void
+  onSave: (values: FormValues) => void
+}) {
+  const [values, setValues] = useState<FormValues>(initial)
+  const set = <K extends keyof FormValues>(key: K, value: FormValues[K]) => setValues((v) => ({ ...v, [key]: value }))
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 sm:items-center sm:p-4"
+      onClick={onCancel}
+    >
+      <form
+        className="max-h-[92svh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-zinc-800 bg-zinc-900 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:rounded-3xl"
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!values.name.trim()) return
+          onSave(values)
+        }}
+      >
+        <h3 className="text-lg font-semibold text-white">{title}</h3>
+        <div className="mt-3 space-y-3">
+          <label className="block text-xs font-semibold uppercase tracking-wide text-zinc-400">
+            Name
+            <input
+              className={inputClass + ' mt-1'}
+              value={values.name}
+              onChange={(e) => set('name', e.target.value)}
+              placeholder="e.g. Kelly — 10 live script test calls"
+              required
+            />
+          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block text-xs font-semibold uppercase tracking-wide text-zinc-400">
+              Agent
+              <select className={inputClass + ' mt-1'} value={values.agent} onChange={(e) => set('agent', normalizeAgent(e.target.value))}>
+                {AGENTS.map((a) => (
+                  <option key={a} value={a}>
+                    {a}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-zinc-400">
+              Status
+              <select className={inputClass + ' mt-1'} value={values.status} onChange={(e) => set('status', normalizeStatus(e.target.value))}>
+                {STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-zinc-400">
+              Date
+              <input type="date" className={inputClass + ' mt-1'} value={values.date} onChange={(e) => set('date', e.target.value)} />
+            </label>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-zinc-400">
+              Target calls
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                className={inputClass + ' mt-1'}
+                value={values.targetCalls}
+                onChange={(e) => set('targetCalls', e.target.value)}
+              />
+            </label>
+            {showCounts ? (
+              <>
+                <label className="block text-xs font-semibold uppercase tracking-wide text-zinc-400">
+                  Leads generated
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    className={inputClass + ' mt-1'}
+                    value={values.leadsGenerated}
+                    onChange={(e) => set('leadsGenerated', e.target.value)}
+                  />
+                </label>
+                <label className="block text-xs font-semibold uppercase tracking-wide text-zinc-400">
+                  Bookings
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    className={inputClass + ' mt-1'}
+                    value={values.bookingsGenerated}
+                    onChange={(e) => set('bookingsGenerated', e.target.value)}
+                  />
+                </label>
+              </>
+            ) : null}
+          </div>
+          <label className="block text-xs font-semibold uppercase tracking-wide text-zinc-400">
+            Overall campaign summary
+            <textarea
+              className={inputClass + ' mt-1 min-h-24 py-2'}
+              value={values.summary}
+              onChange={(e) => set('summary', e.target.value)}
+              placeholder="War's post-campaign takeaway: how the script did, leads, next steps"
+            />
+          </label>
+          <label className="block text-xs font-semibold uppercase tracking-wide text-zinc-400">
+            Notes
+            <textarea
+              className={inputClass + ' mt-1 min-h-16 py-2'}
+              value={values.notes}
+              onChange={(e) => set('notes', e.target.value)}
+              placeholder="Delegation notes, target list, script version…"
+            />
+          </label>
+        </div>
+        <div className="mt-4 flex gap-2">
+          <button type="submit" className="min-h-11 flex-1 rounded-xl bg-emerald-500 px-4 text-sm font-semibold text-zinc-950">
+            Save
+          </button>
+          <button type="button" onClick={onCancel} className="min-h-11 rounded-xl border border-zinc-700 px-4 text-sm font-semibold text-zinc-200">
+            Cancel
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+function toInt(value: string): number {
+  const n = Math.round(Number(value))
+  return Number.isFinite(n) && n > 0 ? n : 0
+}
+
+function OutboundCallCard({ row, contacts }: { row: BaserowRow; contacts: ContactMap }) {
+  const source = recordingSource(row)
+  const notes = parseCallNotes(field(row, 'Summary', 'summary', 'Notes', 'notes'))
+  const status = notes.outcome || field(row, 'Status', 'status')
+  const durationRaw = field(row, 'Duration', 'duration', 'Duration_Sec', 'duration_sec')
+  const meta = [field(row, 'Agent', 'agent'), 'outbound', durationRaw ? formatDuration(durationRaw) : ''].filter(Boolean)
+  const business = field(row, 'Business_Name', 'business_name')
+  let title = callTitle(row, notes, contacts)
+  const savedName = contactNameFor(contacts, rowPhone(row))
+  if (!savedName && !business && !notes.caller) {
+    const phone = formatPhoneDisplay(field(row, 'Phone', 'phone', 'Caller_Phone', 'caller_phone'))
+    title = phone ? 'Outbound Call — ' + phone : 'Outbound Call'
+  }
+  return (
+    <div className="rounded-2xl border border-zinc-800 bg-zinc-950/50 p-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-base font-semibold text-white">{title}</p>
+          <p className="text-sm capitalize text-zinc-400">{meta.join(' · ')}</p>
+          <p className="text-xs text-zinc-500">{formatTimestamp(field(row, 'Timestamp', 'timestamp', 'Recorded_At', 'recorded_at'))}</p>
+        </div>
+        <div className="flex flex-col items-end gap-1">
+          {status ? <StatusBadge value={status} /> : null}
+          {isTestRow(row) ? <TestBadge /> : null}
+        </div>
+      </div>
+      {notes.summary ? <p className="mt-2 text-sm leading-6 text-zinc-200">{notes.summary}</p> : null}
+      <RecordingRowActions row={row} source={source} />
+    </div>
+  )
+}
+
+function CampaignCard({
+  campaign,
+  open,
+  onToggle,
+  onEdit,
+  contacts,
+}: {
+  campaign: CampaignView
+  open: boolean
+  onToggle: () => void
+  onEdit: () => void
+  contacts: ContactMap
+}) {
+  const target = campaign.targetCalls || campaign.callsMade
+  return (
+    <Card>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-base font-semibold text-white">{campaign.name}</p>
+          <p className="text-xs text-zinc-500">
+            {formatCampaignDate(campaign.date)}
+            {campaign.endDate && campaign.endDate !== campaign.date ? ' – ' + formatCampaignDate(campaign.endDate) : ''}
+            {campaign.auto ? ' · Auto-grouped by agent + date' : ''}
+          </p>
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <CampaignStatusPill status={campaign.status} />
+          <AgentBadge agent={campaign.agent} />
+        </div>
+      </div>
+
+      <div className="mt-3 grid grid-cols-4 gap-2">
+        <Metric label="Calls / Target" value={campaign.callsMade + ' / ' + target} />
+        <Metric label="Playable" value={campaign.playable} />
+        <Metric label="Leads" value={campaign.leads} />
+        <Metric label="Bookings" value={campaign.bookings} />
+      </div>
+
+      <div className="mt-3 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Overall Campaign Summary</p>
+          <button
+            type="button"
+            onClick={onEdit}
+            className="min-h-9 rounded-lg border border-zinc-700 px-3 text-xs font-semibold text-zinc-200"
+          >
+            Edit
+          </button>
+        </div>
+        <p className={'mt-1 text-sm leading-6 ' + (campaign.summary ? 'text-zinc-100' : 'text-zinc-500')}>
+          {campaign.summary ||
+            (campaign.status === 'Completed'
+              ? 'No summary yet. Tap Edit to add the campaign takeaway.'
+              : 'Summary is added when the campaign is completed.')}
+        </p>
+        {campaign.notes ? <p className="mt-2 text-xs leading-5 text-zinc-400">Notes: {campaign.notes}</p> : null}
+      </div>
+
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="mt-3 flex min-h-11 w-full items-center justify-between rounded-xl border border-zinc-700 bg-zinc-900 px-3 text-sm font-semibold text-zinc-200"
+      >
+        <span>
+          {open ? 'Hide' : 'Show'} {campaign.callsMade} outbound call{campaign.callsMade === 1 ? '' : 's'}
+          {campaign.testCalls > 0 ? ' (' + campaign.testCalls + ' test)' : ''}
+        </span>
+        <span aria-hidden="true">{open ? '\u25b2' : '\u25bc'}</span>
+      </button>
+
+      {open ? (
+        campaign.calls.length === 0 ? (
+          <p className="mt-3 text-sm text-zinc-500">
+            No outbound recordings matched yet. Calls show up here automatically once they are recorded
+            {campaign.agent !== 'Team' ? ' by ' + campaign.agent : ''} on {formatCampaignDate(campaign.date)}.
+          </p>
+        ) : (
+          <div className="mt-3 space-y-2">
+            {campaign.calls.map((row) => (
+              <OutboundCallCard key={row.id} row={row} contacts={contacts} />
+            ))}
+          </div>
+        )
+      ) : null}
+    </Card>
+  )
+}
+
+export function CampaignsView({ recordings, bookings, hideTest = false, contacts = {} }: Props) {
+  const [state, setState] = useState<CampaignsLocalState>(readCampaignsState)
+  const [creating, setCreating] = useState(false)
+  const [editing, setEditing] = useState<CampaignView | null>(null)
+  const [openIds, setOpenIds] = useState<Record<string, boolean>>({})
+  const [agentFilter, setAgentFilter] = useState<'all' | CampaignAgent>('all')
+
+  useEffect(() => {
+    function onStorage(e: StorageEvent) {
+      if (e.key === 'stu25_campaigns_v1') setState(readCampaignsState())
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
+  function save(next: CampaignsLocalState) {
+    setState(next)
+    writeCampaignsState(next)
+  }
+
+  const { campaigns, outbound } = useMemo(
+    () => buildCampaigns({ recordings, bookings, hideTest, state }),
+    [recordings, bookings, hideTest, state],
+  )
+
+  const shown = campaigns.filter((c) => agentFilter === 'all' || c.agent === agentFilter)
+  const latestId = campaigns.find((c) => c.callsMade > 0)?.id
+
+  const kpis = {
+    total: campaigns.length,
+    calls: outbound.length,
+    leadsBookings: campaigns.reduce((sum, c) => sum + c.leads + c.bookings, 0),
+    playable: outbound.filter((row) => /^https?:\/\//i.test(field(row, 'Recording_URL', 'recording_url').trim())).length,
+  }
+  const hiddenTest = hideTest ? recordings.filter((r) => /outbound/i.test(field(r, 'Direction', 'direction')) && isTestRow(r)).length : 0
+  void countTestRows
+
+  function createCampaign(v: FormValues) {
+    const c: Campaign = {
+      id: newCampaignId(),
+      name: v.name.trim(),
+      agent: v.agent,
+      status: v.status,
+      date: v.date,
+      targetCalls: toInt(v.targetCalls),
+      leadsGenerated: toInt(v.leadsGenerated),
+      bookingsGenerated: toInt(v.bookingsGenerated),
+      summary: v.summary.trim(),
+      notes: v.notes.trim(),
+    }
+    save({ ...state, added: [...state.added, c] })
+    setCreating(false)
+  }
+
+  function editCampaign(target: CampaignView, v: FormValues) {
+    const patch: Partial<Campaign> = {
+      name: v.name.trim(),
+      agent: v.agent,
+      status: v.status,
+      date: v.date,
+      targetCalls: toInt(v.targetCalls),
+      leadsGenerated: toInt(v.leadsGenerated),
+      bookingsGenerated: toInt(v.bookingsGenerated),
+      summary: v.summary.trim(),
+      notes: v.notes.trim(),
+    }
+    if (target.id.startsWith('local:')) {
+      save({ ...state, added: state.added.map((c) => (c.id === target.id ? { ...c, ...patch } : c)) })
+    } else {
+      save({ ...state, edits: { ...state.edits, [target.id]: { ...(state.edits[target.id] ?? {}), ...patch } } })
+    }
+    setEditing(null)
+  }
+
+  return (
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-semibold text-white">Campaigns — Managed by War</h2>
+          <p className="text-sm text-zinc-400">Outbound campaigns you delegate, with every recorded call and the results.</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setCreating(true)}
+          className="min-h-11 rounded-xl bg-emerald-500 px-4 text-sm font-semibold text-zinc-950"
+        >
+          + New Campaign
+        </button>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+        <Kpi label="Total Campaigns" value={kpis.total} />
+        <Kpi label="Outbound Calls Recorded" value={kpis.calls} />
+        <Kpi label="Leads / Bookings Generated" value={kpis.leadsBookings} />
+        <Kpi label="Playable Outbound Recordings" value={kpis.playable} />
+      </div>
+      {hiddenTest > 0 ? (
+        <p className="text-xs text-zinc-500">{hiddenTest} outbound test call{hiddenTest === 1 ? '' : 's'} hidden (Hide Test Rows is on).</p>
+      ) : null}
+
+      <div className="flex flex-wrap gap-2">
+        {(['all', ...AGENTS] as const).map((a) => (
+          <button
+            key={a}
+            type="button"
+            onClick={() => setAgentFilter(a)}
+            className={
+              'min-h-10 rounded-full border px-4 text-sm font-semibold ' +
+              (agentFilter === a ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200' : 'border-zinc-700 bg-zinc-900 text-zinc-300')
+            }
+          >
+            {a === 'all' ? 'All agents' : a}
+          </button>
+        ))}
+      </div>
+
+      {shown.length === 0 ? (
+        <EmptyState
+          title="No campaigns yet"
+          detail="Tap + New Campaign to plan one. Outbound recordings are grouped here automatically by agent and date."
+        />
+      ) : (
+        <div className="space-y-3">
+          {shown.map((c) => (
+            <CampaignCard
+              key={c.id}
+              campaign={c}
+              open={openIds[c.id] ?? c.id === latestId}
+              onToggle={() => setOpenIds((prev) => ({ ...prev, [c.id]: !(prev[c.id] ?? c.id === latestId) }))}
+              onEdit={() => setEditing(c)}
+              contacts={contacts}
+            />
+          ))}
+        </div>
+      )}
+
+      {creating ? (
+        <CampaignForm title="New Campaign" initial={emptyForm()} showCounts={false} onCancel={() => setCreating(false)} onSave={createCampaign} />
+      ) : null}
+      {editing ? (
+        <CampaignForm
+          title="Edit Campaign"
+          initial={formFrom(editing)}
+          showCounts
+          onCancel={() => setEditing(null)}
+          onSave={(v) => editCampaign(editing, v)}
+        />
+      ) : null}
+    </section>
+  )
+}

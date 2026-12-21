@@ -51,6 +51,7 @@ import {
   type TabId,
 } from './types'
 import { BillsView } from './views/BillsView'
+import { CampaignsView } from './views/CampaignsView'
 import { BookingsView } from './views/BookingsView'
 import { CalendarView } from './views/CalendarView'
 import { CallbacksView } from './views/CallbacksView'
@@ -73,7 +74,7 @@ export default function App() {
   const [lastSync, setLastSync] = useState<Date | null>(null)
   const [tab, setTab] = useState<TabId>(() => {
     const hash = window.location.hash.replace(/^#/, '').toLowerCase()
-    return hash === 'bills' || hash === 'signwell' ? (hash as TabId) : 'overview'
+    return hash === 'bills' || hash === 'signwell' || hash === 'campaigns' ? (hash as TabId) : 'overview'
   })
   const [hideTest, setHideTest] = useState(readHideTest)
   const [autoRefresh, setAutoRefresh] = useState(readAutoRefresh)
@@ -536,6 +537,8 @@ export default function App() {
             onSave={saveContactFromView}
             onDelete={deleteContactFromView}
           />
+        {tab === 'campaigns' ? (
+          <CampaignsView recordings={data.recordings} bookings={activeData.bookings} hideTest={hideTest} contacts={contacts} />
         ) : null}
       </main>
     </div>

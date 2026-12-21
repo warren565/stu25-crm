@@ -1,0 +1,302 @@
+import seedJson from '../data/campaigns.json'
+import type { BaserowRow } from '../types'
+import { field, isTestPhone, isTestRow } from './fields'
+import { pacificDateKey } from './dates'
+import { hasIgnoredStatus } from './ignored'
+
+export type CampaignAgent = 'Kelly' | 'War' | 'Team'
+export type CampaignStatus = 'Active' | 'Completed' | 'Planned'
+
+export type Campaign = {
+  id: string
+  name: string
+  agent: CampaignAgent
+  status: CampaignStatus
+  /** Pacific date, YYYY-MM-DD. */
+  date: string
+  /** Optional end of the date window (Pacific, inclusive). Defaults to date. */
+  endDate?: string
+  targetCalls: number
+  leadsGenerated: number
+  bookingsGenerated: number
+  /** Campaign Manager's overall post-campaign takeaway. */
+  summary: string
+  /** Explicit Baserow Call Recordings row ids. */
+  callIds?: number[]
+  /** Match outbound calls by agent (+ date window). Defaults to the campaign agent when no callIds. */
+  matchAgent?: string
+  notes: string
+}
+
+export const CAMPAIGNS_KEY = 'stu25_campaigns_v1'
+
+export type CampaignsLocalState = {
+  /** Campaigns created on this device. */
+  added: Campaign[]
+  /** Edits to synced or auto-grouped campaigns, keyed by id. */
+  edits: Record<string, Partial<Campaign>>
+  /** Synced campaigns removed on this device. */
+  deleted: string[]
+}
+
+const EMPTY_STATE: CampaignsLocalState = { added: [], edits: {}, deleted: [] }
+
+export const SEED_CAMPAIGNS: Campaign[] = ((seedJson as { campaigns?: Campaign[] }).campaigns ?? []).map(normalizeCampaign)
+
+export function normalizeAgent(value: unknown): CampaignAgent {
+  const v = String(value ?? '').trim().toLowerCase()
+  if (v === 'kelly') return 'Kelly'
+  if (v === 'war') return 'War'
+  return 'Team'
+}
+
+export function normalizeStatus(value: unknown): CampaignStatus {
+  const v = String(value ?? '').trim().toLowerCase()
+  if (v === 'active') return 'Active'
+  if (v === 'planned') return 'Planned'
+  return 'Completed'
+}
+
+function num(value: unknown): number {
+  const n = Number(value)
+  return Number.isFinite(n) && n >= 0 ? n : 0
+}
+
+export function normalizeCampaign(raw: Partial<Campaign> & Record<string, unknown>): Campaign {
+  const callIds = Array.isArray(raw.callIds)
+    ? raw.callIds.map((id) => Number(id)).filter((id) => Number.isFinite(id))
+    : undefined
+  return {
+    id: String(raw.id ?? ''),
+    name: String(raw.name ?? 'Campaign'),
+    agent: normalizeAgent(raw.agent),
+    status: normalizeStatus(raw.status),
+    date: String(raw.date ?? ''),
+    endDate: raw.endDate ? String(raw.endDate) : undefined,
+    targetCalls: num(raw.targetCalls),
+    leadsGenerated: num(raw.leadsGenerated),
+    bookingsGenerated: num(raw.bookingsGenerated),
+    summary: String(raw.summary ?? ''),
+    callIds: callIds && callIds.length > 0 ? callIds : undefined,
+    matchAgent: raw.matchAgent ? String(raw.matchAgent) : undefined,
+    notes: String(raw.notes ?? ''),
+  }
+}
+
+export function readCampaignsState(): CampaignsLocalState {
+  try {
+    const raw = window.localStorage.getItem(CAMPAIGNS_KEY)
+    if (!raw) return EMPTY_STATE
+    const parsed = JSON.parse(raw) as Partial<CampaignsLocalState>
+    return {
+      added: Array.isArray(parsed.added) ? parsed.added.map((c) => normalizeCampaign(c)) : [],
+      edits: parsed.edits && typeof parsed.edits === 'object' ? parsed.edits : {},
+      deleted: Array.isArray(parsed.deleted) ? parsed.deleted.map(String) : [],
+    }
+  } catch {
+    return EMPTY_STATE
+  }
+}
+
+export function writeCampaignsState(state: CampaignsLocalState) {
+  try {
+    window.localStorage.setItem(CAMPAIGNS_KEY, JSON.stringify(state))
+  } catch {
+    // Storage may be unavailable (private mode); keep in-memory state.
+  }
+}
+
+export function isOutboundCall(row: BaserowRow): boolean {
+  return field(row, 'Direction', 'direction').toLowerCase().includes('outbound')
+}
+
+/** Parse Recorded_At the same way the Calls tab displays it (naive timestamps = local/Pacific wall clock). */
+export function recordedTime(row: BaserowRow): number | null {
+  const raw = field(row, 'Timestamp', 'timestamp', 'Recorded_At', 'recorded_at')
+  if (!raw) return null
+  const t = new Date(raw).getTime()
+  return Number.isNaN(t) ? null : t
+}
+
+export function recordedPacificDate(row: BaserowRow): string {
+  const t = recordedTime(row)
+  return t == null ? '' : pacificDateKey(new Date(t))
+}
+
+export function formatCampaignDate(iso: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || 'Undated'
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }).format(
+    new Date(Date.UTC(y, m - 1, d)),
+  )
+}
+
+export function isPlayableRecording(row: BaserowRow): boolean {
+  const url = field(row, 'Recording_URL', 'recording_url', 'Audio_URL', 'Drive_URL', 'Public_URL', 'URL')
+  return /^https?:\/\//i.test(url.trim())
+}
+
+function last10(value: string): string {
+  const digits = value.replace(/\D/g, '')
+  return digits.length >= 10 ? digits.slice(-10) : ''
+}
+
+function rowPhone10(row: BaserowRow): string {
+  return last10(field(row, 'Phone', 'phone', 'Caller_Phone', 'caller_phone', 'phone_e164'))
+}
+
+function callAgent(row: BaserowRow): string {
+  return field(row, 'Agent', 'agent').trim() || 'Team'
+}
+
+export type CampaignView = Campaign & {
+  /** True for batches auto-grouped from outbound recordings by Agent + Pacific date. */
+  auto: boolean
+  calls: BaserowRow[]
+  callsMade: number
+  playable: number
+  testCalls: number
+  /** Leads = interested outcomes (booked / callback / interested) seen on the campaign calls, plus any manual count. */
+  leads: number
+  /** Bookings attributed to the campaign (manual count or bookings whose phone matches a campaign call). */
+  bookings: number
+  sortKey: string
+}
+
+const LEAD_OUTCOME_RE = /\b(booked|booking|callback|call back|interested|lead|follow[- ]?up)\b/i
+
+function outcomeLead(row: BaserowRow): boolean {
+  const notes = field(row, 'Summary', 'summary', 'Notes', 'notes')
+  const m = notes.match(/outcome\s*=\s*([^;|\n]+)/i)
+  const status = field(row, 'Status', 'status')
+  return LEAD_OUTCOME_RE.test((m ? m[1] : '') + ' ' + status)
+}
+
+function sortCalls(rows: BaserowRow[]): BaserowRow[] {
+  return [...rows].sort((a, b) => {
+    const ta = recordedTime(a)
+    const tb = recordedTime(b)
+    if (ta != null && tb != null && ta !== tb) return tb - ta
+    if (ta == null && tb != null) return 1
+    if (ta != null && tb == null) return -1
+    return b.id - a.id
+  })
+}
+
+function applyEdits(c: Campaign, edits: Record<string, Partial<Campaign>>): Campaign {
+  const patch = edits[c.id]
+  return patch ? normalizeCampaign({ ...c, ...patch, id: c.id }) : c
+}
+
+/**
+ * Build the campaign list: synced campaigns (campaigns.json) + campaigns added on this device,
+ * with local edits applied, then auto-grouped historical batches of any outbound calls not
+ * already claimed by a structured campaign (grouped by Agent + Pacific date).
+ */
+export function buildCampaigns(input: {
+  recordings: BaserowRow[]
+  bookings: BaserowRow[]
+  hideTest: boolean
+  state: CampaignsLocalState
+  seed?: Campaign[]
+}): { campaigns: CampaignView[]; outbound: BaserowRow[] } {
+  const { hideTest, state } = input
+  const seed = input.seed ?? SEED_CAMPAIGNS
+  const outboundAll = input.recordings.filter(isOutboundCall)
+  const outbound = hideTest ? outboundAll.filter((row) => !isTestRow(row)) : outboundAll
+  const bookings = (hideTest ? input.bookings.filter((row) => !isTestRow(row)) : input.bookings).filter(
+    (row) => !hasIgnoredStatus(row),
+  )
+
+  const structured: Campaign[] = []
+  const seen = new Set<string>()
+  for (const c of [...seed, ...state.added]) {
+    if (!c.id || seen.has(c.id) || state.deleted.includes(c.id)) continue
+    seen.add(c.id)
+    structured.push(applyEdits(c, state.edits))
+  }
+
+  const claimed = new Set<number>()
+  const byId = new Map(outbound.map((row) => [row.id, row]))
+  const views: CampaignView[] = []
+
+  for (const c of structured) {
+    let calls: BaserowRow[] = []
+    if (c.callIds && c.callIds.length > 0) {
+      calls = c.callIds.map((id) => byId.get(id)).filter((row): row is BaserowRow => Boolean(row))
+    } else if (c.status !== 'Planned' || c.date) {
+      const agent = (c.matchAgent || (c.agent === 'Team' ? '' : c.agent)).toLowerCase()
+      const from = c.date
+      const to = c.endDate || c.date
+      calls = outbound.filter((row) => {
+        if (claimed.has(row.id)) return false
+        if (agent && callAgent(row).toLowerCase() !== agent) return false
+        if (!from) return false
+        const d = recordedPacificDate(row)
+        return Boolean(d) && d >= from && d <= to
+      })
+    }
+    calls = calls.filter((row) => !claimed.has(row.id))
+    for (const row of calls) claimed.add(row.id)
+    views.push(toView(c, calls, false, bookings))
+  }
+
+  const groups = new Map<string, BaserowRow[]>()
+  for (const row of outbound) {
+    if (claimed.has(row.id)) continue
+    const key = callAgent(row) + '|' + (recordedPacificDate(row) || 'undated')
+    const list = groups.get(key) ?? []
+    list.push(row)
+    groups.set(key, list)
+  }
+  for (const [key, calls] of groups) {
+    const [agentName, date] = key.split('|')
+    const id = 'auto:' + key
+    if (state.deleted.includes(id)) continue
+    const base: Campaign = {
+      id,
+      name: agentName + ' Outbound — ' + (date === 'undated' ? 'Undated' : formatCampaignDate(date)),
+      agent: normalizeAgent(agentName),
+      status: 'Completed',
+      date: date === 'undated' ? '' : date,
+      targetCalls: calls.length,
+      leadsGenerated: 0,
+      bookingsGenerated: 0,
+      summary: '',
+      notes: '',
+    }
+    views.push(toView(applyEdits(base, state.edits), calls, true, bookings))
+  }
+
+  views.sort((a, b) => {
+    const rank = (s: CampaignStatus) => (s === 'Active' ? 0 : s === 'Planned' ? 1 : 2)
+    if (rank(a.status) !== rank(b.status)) return rank(a.status) - rank(b.status)
+    if (a.sortKey !== b.sortKey) return a.sortKey < b.sortKey ? 1 : -1
+    return a.name.localeCompare(b.name)
+  })
+  return { campaigns: views, outbound }
+}
+
+function toView(c: Campaign, calls: BaserowRow[], auto: boolean, bookings: BaserowRow[]): CampaignView {
+  const sorted = sortCalls(calls)
+  // Warren's own test line is never attributed as a generated booking.
+  const phones = new Set(sorted.map(rowPhone10).filter((p) => p && !isTestPhone(p)))
+  const matchedBookings = bookings.filter((b) => phones.has(rowPhone10(b))).length
+  const outcomeLeads = sorted.filter(outcomeLead).length
+  const latest = sorted.map(recordedTime).find((t) => t != null)
+  return {
+    ...c,
+    auto,
+    calls: sorted,
+    callsMade: sorted.length,
+    playable: sorted.filter(isPlayableRecording).length,
+    testCalls: sorted.filter(isTestRow).length,
+    leads: Math.max(c.leadsGenerated, outcomeLeads),
+    bookings: Math.max(c.bookingsGenerated, auto ? matchedBookings : c.bookingsGenerated || matchedBookings),
+    sortKey: (c.date || '0000') + '|' + String(latest ?? 0).padStart(16, '0'),
+  }
+}
+
+export function newCampaignId(): string {
+  return 'local:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+}

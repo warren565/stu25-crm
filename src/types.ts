@@ -10,6 +10,7 @@ export type TabId =
   | 'leads'
   | 'bills'
   | 'contacts'
+  | 'campaigns'
 
 export type CalendarRange = 'today' | 'tomorrow' | 'week' | 'upcoming' | 'all'
 

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import type { TabId } from '../types'
 
 const TABS: { id: TabId; label: string }[] = [
@@ -6,6 +7,7 @@ const TABS: { id: TabId; label: string }[] = [
   { id: 'bookings', label: 'Bookings' },
   { id: 'callbacks', label: 'Callbacks' },
   { id: 'recordings', label: 'Calls' },
+  { id: 'campaigns', label: 'Campaigns' },
   { id: 'signwell', label: 'SignWell' },
   { id: 'leads', label: 'Leads' },
   { id: 'contacts', label: 'Contacts' },
@@ -40,8 +42,8 @@ function PendingBadge({ count, active }: { count: number | undefined; active: bo
   if (!count) return null
   return (
     <span
-      title={`${count} pending signature`}
-      aria-label={`${count} pending signature`}
+      title={count + ' pending signature'}
+      aria-label={count + ' pending signature'}
       className={
         'ml-1 inline-flex min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-bold ' +
         (active ? 'bg-amber-500 text-zinc-950 ring-1 ring-zinc-950/30' : 'bg-amber-400 text-zinc-950')
@@ -54,6 +56,14 @@ function PendingBadge({ count, active }: { count: number | undefined; active: bo
 
 export function TabBar({ active, onChange, counts, signwellPending }: Props) {
   const billsActive = active === BILLS_TAB.id
+  const mobileRef = useRef<HTMLDivElement | null>(null)
+
+  // Keep the active tab visible in the horizontally scrollable mobile pill bar.
+  useEffect(() => {
+    const el = mobileRef.current?.querySelector<HTMLElement>('[data-active="true"]')
+    el?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+  }, [active])
+
   return (
     <>
       <nav className="mx-auto hidden w-full max-w-6xl gap-2 overflow-x-auto px-4 py-3 md:flex">
@@ -62,9 +72,9 @@ export function TabBar({ active, onChange, counts, signwellPending }: Props) {
             key={tab.id}
             type="button"
             onClick={() => onChange(tab.id)}
-            className={`min-h-11 shrink-0 rounded-xl px-4 text-sm font-semibold ${
+            className={'min-h-11 shrink-0 rounded-xl px-4 text-sm font-semibold ' + (
               active === tab.id ? 'bg-white text-zinc-950' : 'bg-zinc-900 text-zinc-300'
-            }`}
+            )}
           >
             {tab.label}
             <CountBadge count={counts?.[tab.id]} active={active === tab.id} />
@@ -75,41 +85,51 @@ export function TabBar({ active, onChange, counts, signwellPending }: Props) {
         <button
           type="button"
           onClick={() => onChange(BILLS_TAB.id)}
-          className={`ml-auto min-h-11 shrink-0 rounded-xl border px-4 text-sm font-semibold ${
+          className={'ml-auto min-h-11 shrink-0 rounded-xl border px-4 text-sm font-semibold ' + (
             billsActive
               ? 'border-amber-300 bg-amber-400 text-zinc-950'
               : 'border-amber-400/50 bg-amber-400/10 text-amber-200'
-          }`}
+          )}
         >
           {BILLS_TAB.label}
         </button>
       </nav>
 
-      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-800 bg-zinc-950/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
-        <div className="grid grid-cols-4 gap-1 px-2 py-2">
+      {/* iPhone: one horizontally scrollable row of full-size pills, so no tab is squished or clipped. */}
+      <nav
+        aria-label="CRM sections"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-800 bg-zinc-950/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
+      >
+        <div
+          ref={mobileRef}
+          className="flex gap-2 overflow-x-auto px-3 py-2 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
           {TABS.map((tab) => (
             <button
               key={tab.id}
               type="button"
+              data-active={active === tab.id ? 'true' : undefined}
               onClick={() => onChange(tab.id)}
-              className={`min-h-12 rounded-xl px-1 text-[11px] font-semibold ${
+              className={'inline-flex min-h-12 shrink-0 items-center whitespace-nowrap rounded-full px-4 text-sm font-semibold ' + (
                 active === tab.id ? 'bg-emerald-500 text-zinc-950' : 'bg-zinc-900 text-zinc-300'
-              }`}
+              )}
             >
               {tab.label}
-            <CountBadge count={counts?.[tab.id]} active={active === tab.id} />
-            {tab.id === 'signwell' ? <PendingBadge count={signwellPending} active={active === tab.id} /> : null}
+              <CountBadge count={counts?.[tab.id]} active={active === tab.id} />
+              {tab.id === 'signwell' ? <PendingBadge count={signwellPending} active={active === tab.id} /> : null}
             </button>
           ))}
-          {/* 8th cell: directly to the right of Leads in the bottom bar on iPhone. */}
+          {/* Bills sits at the end of the scrollable row, right after Leads (and Contacts once added). */}
           <button
             type="button"
+            data-active={billsActive ? 'true' : undefined}
             onClick={() => onChange(BILLS_TAB.id)}
-            className={`min-h-12 rounded-xl border px-1 text-[11px] font-semibold ${
+            className={'inline-flex min-h-12 shrink-0 items-center whitespace-nowrap rounded-full border px-4 text-sm font-semibold ' + (
               billsActive
                 ? 'border-amber-300 bg-amber-400 text-zinc-950'
                 : 'border-amber-400/50 bg-amber-400/10 text-amber-200'
-            }`}
+            )}
           >
             {BILLS_TAB.short}
           </button>
