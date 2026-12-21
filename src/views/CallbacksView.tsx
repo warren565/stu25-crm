@@ -2,14 +2,16 @@ import { useMemo, useState } from 'react'
 import { formatTimestamp } from '../lib/dates'
 import { countTestRows, field, isTestRow, matchesQuery, realRows } from '../lib/fields'
 import type { BaserowRow } from '../types'
+import { contactNameFor, rowPhone, type ContactMap } from '../lib/contacts'
 import { CallButton, Card, EmptyState, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote, UrgencyBadge } from '../components/ui'
 
 type Props = {
   callbacks: BaserowRow[]
   hideTest?: boolean
+  contacts?: ContactMap
 }
 
-export function CallbacksView({ callbacks, hideTest = false }: Props) {
+export function CallbacksView({ callbacks, hideTest = false, contacts = {} }: Props) {
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('all')
 
@@ -20,6 +22,7 @@ export function CallbacksView({ callbacks, hideTest = false }: Props) {
       if (kind === 'real' && isTestRow(row)) return false
       return matchesQuery(
         [
+          contactNameFor(contacts, rowPhone(row)),
           field(row, 'Caller_Name', 'caller_name'),
           field(row, 'Phone', 'phone'),
           field(row, 'Message', 'message'),
@@ -29,7 +32,7 @@ export function CallbacksView({ callbacks, hideTest = false }: Props) {
         query,
       )
     })
-  }, [callbacks, hideTest, kind, query])
+  }, [callbacks, contacts, hideTest, kind, query])
 
   return (
     <section className="space-y-4">
@@ -59,7 +62,7 @@ export function CallbacksView({ callbacks, hideTest = false }: Props) {
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <p className="text-base font-semibold text-white">
-                        {field(row, 'Caller_Name', 'caller_name') || 'Unknown caller'}
+                        {contactNameFor(contacts, rowPhone(row)) || field(row, 'Caller_Name', 'caller_name') || 'Unknown caller'}
                       </p>
                       <p className="text-xs text-zinc-400">{formatTimestamp(field(row, 'Created_At', 'created_at'))}</p>
                     </div>

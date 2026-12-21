@@ -11,10 +11,12 @@ import {
 } from '../lib/dates'
 import { countTestRows, field, isTestRow, realRows } from '../lib/fields'
 import type { BaserowRow, CalendarRange } from '../types'
+import { contactNameFor, rowPhone, type ContactMap } from '../lib/contacts'
 import { CallButton, Card, EmptyState, MapButton, StatusBadge, TestBadge, ToggleChip } from '../components/ui'
 
 type Props = {
   bookings: BaserowRow[]
+  contacts?: ContactMap
   hideTest?: boolean
 }
 
@@ -38,7 +40,7 @@ function inRange(dateKey: string, range: CalendarRange, today: string): boolean 
   return true
 }
 
-export function CalendarView({ bookings, hideTest = false }: Props) {
+export function CalendarView({ bookings, hideTest = false, contacts = {} }: Props) {
   const today = pacificDateKey()
   const [range, setRange] = useState<CalendarRange>('today')
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
@@ -142,7 +144,9 @@ export function CalendarView({ bookings, hideTest = false }: Props) {
                 <div>
                   <p className="text-sm font-semibold text-emerald-300">{bookingTimeLabel(row)}</p>
                   <p className="text-lg font-semibold text-white">
-                    {field(row, 'Customer_Name', 'customer_name') || 'Unnamed'}
+                    {contactNameFor(contacts, rowPhone(row)) ||
+                      field(row, 'Customer_Name', 'customer_name', 'Caller_Name', 'caller_name') ||
+                      'Unnamed'}
                   </p>
                   <p className="text-sm text-zinc-300">{field(row, 'Service_Type', 'service_type') || 'Service TBD'}</p>
                   <p className="mt-1 text-sm text-zinc-400">{field(row, 'Location', 'location') || 'No location'}</p>

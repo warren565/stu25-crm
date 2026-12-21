@@ -3,6 +3,7 @@ import { bookingDateKey, bookingTimeLabel, compareBookings, formatDisplayDate } 
 import { countTestRows, field, isTestRow, matchesQuery, realRows } from '../lib/fields'
 import { isIgnoredBooking, type IgnoredState } from '../lib/ignored'
 import type { BaserowRow } from '../types'
+import { contactNameFor, rowPhone, type ContactMap } from '../lib/contacts'
 import { CallButton, Card, EmptyState, MapButton, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
 
 type Props = {
@@ -11,9 +12,10 @@ type Props = {
   ignoredState: IgnoredState
   onIgnore: (row: BaserowRow) => void
   onRestore: (row: BaserowRow) => void
+  contacts?: ContactMap
 }
 
-export function BookingsView({ bookings, hideTest = false, ignoredState, onIgnore, onRestore }: Props) {
+export function BookingsView({ bookings, hideTest = false, ignoredState, onIgnore, onRestore, contacts = {} }: Props) {
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('all')
   const [kind, setKind] = useState('all')
@@ -44,6 +46,7 @@ export function BookingsView({ bookings, hideTest = false, ignoredState, onIgnor
           if (kind === 'real' && isTestRow(row)) return false
           return matchesQuery(
             [
+              contactNameFor(contacts, rowPhone(row)),
               field(row, 'Customer_Name', 'customer_name', 'Caller_Name', 'caller_name'),
               field(row, 'Business_Name', 'business_name'),
               field(row, 'Phone', 'phone'),
@@ -72,7 +75,7 @@ export function BookingsView({ bookings, hideTest = false, ignoredState, onIgnor
         )
       })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings, hideTest, kind, query, status, showIgnored, ignoredState])
+  }, [bookings, hideTest, kind, query, status, showIgnored, ignoredState, contacts])
 
   return (
     <section className="space-y-4">
@@ -131,7 +134,8 @@ export function BookingsView({ bookings, hideTest = false, ignoredState, onIgnor
                       {dateKey ? formatDisplayDate(dateKey) : 'Date TBD'} · {bookingTimeLabel(row)}
                     </p>
                     <p className="text-base font-semibold text-white">
-                      {field(row, 'Customer_Name', 'customer_name', 'Caller_Name', 'caller_name', 'Business_Name') ||
+                      {contactNameFor(contacts, rowPhone(row)) ||
+                        field(row, 'Customer_Name', 'customer_name', 'Caller_Name', 'caller_name', 'Business_Name') ||
                         'Unnamed'}
                     </p>
                     <p className="text-sm text-zinc-300">{field(row, 'Service_Type', 'service_type')}</p>

@@ -1,4 +1,5 @@
 import { bookingDateKey, bookingTimeLabel, compareBookings, formatLongDate, pacificDateKey } from '../lib/dates'
+import { isInboundCall } from '../lib/contacts'
 import { countTestRows, field, hasInstagram, hasWebsite, isTestRow, realRows } from '../lib/fields'
 import type { BaserowRow, CrmData } from '../types'
 import { CallButton, Card, EmptyState, MapButton, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
@@ -28,11 +29,11 @@ export function Overview({ data, hideTest, onOpenCalendar }: Props) {
   // KPIs always count real (non-Test) rows only, even when Hide Test Rows is off.
   const bookings = realRows(data.bookings)
   const callbacks = realRows(data.callbacks)
-  const recordings = realRows(data.recordings)
+  const recordings = realRows(data.recordings.filter(isInboundCall))
   const documents = realRows(data.documents)
   const testBookings = countTestRows(data.bookings)
   const testCallbacks = countTestRows(data.callbacks)
-  const testRecordings = countTestRows(data.recordings)
+  const testRecordings = countTestRows(data.recordings.filter(isInboundCall))
   const testDocuments = countTestRows(data.documents)
   const todaysAll = data.bookings.filter((row) => bookingDateKey(row) === today).sort(compareBookings)
   const todays = listRows(todaysAll, hideTest)
@@ -54,7 +55,7 @@ export function Overview({ data, hideTest, onOpenCalendar }: Props) {
         <Kpi label="Leads w/ Instagram" value={withIg} />
         <Kpi label="Bookings" value={bookings.length} testExcluded={testBookings} />
         <Kpi label="Callbacks" value={callbacks.length} testExcluded={testCallbacks} />
-        <Kpi label="Call Recordings" value={recordings.length} testExcluded={testRecordings} />
+        <Kpi label="Inbound Calls" value={recordings.length} testExcluded={testRecordings} />
         <Kpi label="SignWell Documents" value={documents.length} testExcluded={testDocuments} />
         <Kpi label="Today's Appointments" value={todaysReal} testExcluded={todaysTest} />
       </div>

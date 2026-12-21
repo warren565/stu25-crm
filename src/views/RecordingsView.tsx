@@ -2,11 +2,15 @@ import { useMemo, useState } from 'react'
 import { formatDuration, formatTimestamp } from '../lib/dates'
 import { countTestRows, field, isTestRow, matchesQuery, realRows } from '../lib/fields'
 import type { BaserowRow } from '../types'
+import { EditableName } from '../components/EditableName'
+import { contactNameFor, isInboundCall, rowPhone, type ContactMap } from '../lib/contacts'
 import { CallButton, Card, EmptyState, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
 
 type Props = {
   recordings: BaserowRow[]
   hideTest?: boolean
+  contacts?: ContactMap
+  onRename?: (row: BaserowRow, name: string) => void
 }
 
 const AGENTS = ['War', 'Michelle', 'Kelly']
@@ -149,7 +153,9 @@ export function formatPhoneDisplay(phone: string): string {
   return phone.trim()
 }
 
-function callTitle(row: BaserowRow, notes: ParsedCallNotes): string {
+export function callTitle(row: BaserowRow, notes: ParsedCallNotes, contacts: ContactMap = {}): string {
+  const saved = contactNameFor(contacts, rowPhone(row))
+  if (saved) return saved
   const business = field(row, 'Business_Name', 'business_name')
   if (business) return business
   if (notes.caller) return notes.caller
@@ -295,7 +301,9 @@ function RecordingRowActions({ row, source }: { row: BaserowRow; source: Recordi
   )
 }
 
-export function RecordingsView({ recordings, hideTest = false }: Props) {
+export function RecordingsView({ recordings: allRecordings, hideTest = false, contacts = {}, onRename }: Props) {
+  // Warren wants the Calls tab to show ONLY inbound calls. Outbound rows stay in Baserow, just hidden here.
+  const recordings = useMemo(() => allRecordings.filter(isInboundCall), [allRecordings])
   const [query, setQuery] = useState('')
   const [agent, setAgent] = useState('all')
   const [kind, setKind] = useState('all')
@@ -314,14 +322,14 @@ export function RecordingsView({ recordings, hideTest = false }: Props) {
           field(row, 'Phone', 'phone', 'Caller_Phone', 'caller_phone'),
           (() => {
             const parsed = parseCallNotes(field(row, 'Summary', 'summary', 'Notes', 'notes'))
-            return [parsed.summary, parsed.caller, parsed.outcome].join(' ')
+            return [parsed.summary, parsed.caller, parsed.outcome, contactNameFor(contacts, rowPhone(row))].join(' ')
           })(),
           field(row, 'Agent', 'agent'),
         ],
         query,
       )
     })
-  }, [agent, hideTest, kind, query, recordings])
+  }, [agent, contacts, hideTest, kind, query, recordings])
 
   const sortedVisible = useMemo(() => sortRecordings(visible, sort), [visible, sort])
 
@@ -329,7 +337,7 @@ export function RecordingsView({ recordings, hideTest = false }: Props) {
     <section className="space-y-4">
       <div>
         <h2 className="text-xl font-semibold text-white">
-          Call Recordings{' '}
+          Inbound Calls{' '}
           <span className="text-base font-medium text-zinc-400">({realRows(recordings).length} real)</span>
         </h2>
         <TestExcludedNote count={countTestRows(recordings)} hidden={hideTest} />
@@ -376,7 +384,17 @@ export function RecordingsView({ recordings, hideTest = false }: Props) {
               <Card key={row.id}>
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-base font-semibold text-white">{callTitle(row, notes)}</p>
+                    <div className="text-base font-semibold text-white">
+                      {onRename ? (
+                        <EditableName
+                          value={callTitle(row, notes, contacts)}
+                          label="Edit caller name"
+                          onSave={(name) => onRename(row, name)}
+                        />
+                      ) : (
+                        callTitle(row, notes, contacts)
+                      )}
+                    </div>
                     {meta.length > 0 ? <p className="text-sm capitalize text-zinc-400">{meta.join(' · ')}</p> : null}
                     <p className="text-xs text-zinc-500">{formatTimestamp(field(row, 'Timestamp', 'timestamp', 'Recorded_At', 'recorded_at'))}</p>
                   </div>

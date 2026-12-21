@@ -9,6 +9,7 @@ export type TabId =
   | 'signwell'
   | 'leads'
   | 'bills'
+  | 'contacts'
 
 export type CalendarRange = 'today' | 'tomorrow' | 'week' | 'upcoming' | 'all'
 

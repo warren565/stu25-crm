@@ -3,7 +3,21 @@ import { ConnectScreen } from './components/ConnectScreen'
 import { Header } from './components/Header'
 import { TabBar } from './components/TabBar'
 import { buildDemoData } from './data/demo'
-import { fetchCrmData, updateBookingStatus } from './lib/baserow'
+import { fetchCrmData, updateBookingStatus, updateRecordingName } from './lib/baserow'
+import {
+  CONTACTS_EVENT,
+  buildContacts,
+  deleteContact,
+  isInboundCall,
+  normalizePhone,
+  readContacts,
+  readNameQueue,
+  rowPhone,
+  saveContact,
+  writeNameQueue,
+  type ContactMap,
+  type DerivedContact,
+} from './lib/contacts'
 import { formatPacificStamp } from './lib/dates'
 import { countTestRows, field, isTestRow } from './lib/fields'
 import { countPendingSignature } from './lib/signwell'
@@ -44,6 +58,7 @@ import { LeadsView } from './views/LeadsView'
 import { Overview } from './views/Overview'
 import { RecordingsView } from './views/RecordingsView'
 import { SignWellView } from './views/SignWellView'
+import { ContactsView, type ContactDraft } from './views/ContactsView'
 
 function initialToken(): string {
   return consumeHashToken() ?? readToken()
@@ -64,6 +79,9 @@ export default function App() {
   const [autoRefresh, setAutoRefresh] = useState(readAutoRefresh)
   const [ignoredState, setIgnoredState] = useState<IgnoredState>(readIgnoredState)
   const [ignoreNotice, setIgnoreNotice] = useState('')
+  const [contacts, setContacts] = useState<ContactMap>(readContacts)
+  const [contactNotice, setContactNotice] = useState('')
+  const nameQueueRunning = useRef(false)
   // Latest booking rows, so a queued Baserow write sees the result of the previous one.
   const bookingsRef = useRef<BaserowRow[]>([])
   // Serialize Baserow writes per booking so quick Ignore -> Restore taps land in order.
@@ -152,6 +170,135 @@ export default function App() {
   useEffect(() => {
     bookingsRef.current = data.bookings
   }, [data.bookings])
+
+
+  // Contacts saved on this device, kept in sync across open CRM tabs.
+  useEffect(() => {
+    function reload() {
+      setContacts(readContacts())
+    }
+    window.addEventListener('storage', reload)
+    window.addEventListener(CONTACTS_EVENT, reload)
+    return () => {
+      window.removeEventListener('storage', reload)
+      window.removeEventListener(CONTACTS_EVENT, reload)
+    }
+  }, [])
+
+  const contactList = useMemo(() => buildContacts(data, contacts, hideTest), [data, contacts, hideTest])
+
+  /** Retry Baserow name writes that failed earlier (offline / read-only token). */
+  const flushNameQueue = useCallback(async () => {
+    if (demo || !token || nameQueueRunning.current) return
+    const queue = readNameQueue()
+    const ids = Object.keys(queue)
+    if (ids.length === 0) return
+    nameQueueRunning.current = true
+    try {
+      let allOk = true
+      for (const id of ids) {
+        const name = queue[id]
+        try {
+          await updateRecordingName(token, Number(id), name)
+          const latest = readNameQueue()
+          if (latest[id] === name) delete latest[id]
+          writeNameQueue(latest)
+          setData((current) => ({
+            ...current,
+            recordings: current.recordings.map((row) => (row.id === Number(id) ? { ...row, Business_Name: name } : row)),
+          }))
+        } catch {
+          allOk = false
+        }
+      }
+      if (allOk) setContactNotice('')
+    } finally {
+      nameQueueRunning.current = false
+    }
+  }, [demo, token])
+
+  useEffect(() => {
+    if (lastSync) void flushNameQueue()
+  }, [lastSync, flushNameQueue])
+
+  useEffect(() => {
+    const onOnline = () => void flushNameQueue()
+    window.addEventListener('online', onOnline)
+    return () => window.removeEventListener('online', onOnline)
+  }, [flushNameQueue])
+
+  /**
+   * Rename a caller from the Calls tab: save the contact locally (keyed by phone so
+   * every call/booking/callback from that number shows it) and write Business_Name
+   * to this call and every other call from the same number in Baserow.
+   */
+  async function renameCall(row: BaserowRow, name: string) {
+    const phoneRaw = rowPhone(row)
+    const key = normalizePhone(phoneRaw) || 'row:' + row.id
+    const existing = contacts[key]
+    setContacts(
+      saveContact({
+        phone: key,
+        phoneRaw,
+        name,
+        business: existing?.business || '',
+        relationship: existing?.relationship || '',
+        notes: existing?.notes || '',
+        updatedAt: new Date().toISOString(),
+        custom: true,
+      }),
+    )
+    setContactNotice('')
+    const targets =
+      key.startsWith('row:')
+        ? [row]
+        : data.recordings.filter((item) => normalizePhone(rowPhone(item)) === key)
+    const queue = readNameQueue()
+    for (const item of targets) queue[String(item.id)] = name
+    writeNameQueue(queue)
+    const targetIds = new Set(targets.map((item) => item.id))
+    setData((current) => ({
+      ...current,
+      recordings: current.recordings.map((item) =>
+        targetIds.has(item.id) ? { ...item, Business_Name: name } : item,
+      ),
+    }))
+    if (demo || !token) {
+      setContactNotice('Saved on this device (Demo Mode does not write to Baserow).')
+      return
+    }
+    await flushNameQueue()
+    if (Object.keys(readNameQueue()).length > 0) {
+      setContactNotice(
+        'Name saved on this device and shown everywhere for this number. Baserow could not be updated yet; it will retry automatically.',
+      )
+    }
+  }
+
+  function saveContactFromView(contact: DerivedContact | null, draft: ContactDraft) {
+    const phoneRaw = contact ? contact.phoneRaw || (contact.phone.startsWith('name:') ? '' : contact.phone) : draft.phone.trim()
+    const key = contact
+      ? contact.phone
+      : normalizePhone(phoneRaw) || 'name:' + draft.name.trim().toLowerCase()
+    const existing = contacts[key]
+    setContacts(
+      saveContact({
+        phone: key,
+        phoneRaw,
+        name: draft.name.trim(),
+        business: draft.business.trim(),
+        relationship: existing?.relationship || contact?.relationship || '',
+        notes: draft.notes.trim(),
+        updatedAt: new Date().toISOString(),
+        custom: true,
+      }),
+    )
+  }
+
+  function deleteContactFromView(contact: DerivedContact) {
+    // Keep a tombstone when the same person is auto-surfaced from CRM rows.
+    setContacts(deleteContact(contact.phone, contact.sources.length > 0))
+  }
 
   const connected = Boolean(token) || demo
 
@@ -243,11 +390,13 @@ export default function App() {
       calendar: activeData.bookings.length - countTestRows(activeData.bookings),
       bookings: activeData.bookings.length - countTestRows(activeData.bookings),
       callbacks: data.callbacks.length - countTestRows(data.callbacks),
-      recordings: data.recordings.length - countTestRows(data.recordings),
+      recordings:
+        data.recordings.filter(isInboundCall).length - countTestRows(data.recordings.filter(isInboundCall)),
       signwell: data.documents.length - countTestRows(data.documents),
       leads: data.leads.length,
+      contacts: contactList.length,
     }),
-    [data, activeData],
+    [data, activeData, contactList.length],
   )
 
   // SignWell agreements still waiting on a signature; respects the Hide Test Rows toggle.
@@ -337,6 +486,11 @@ export default function App() {
             Demo Mode is on. Every row below is fictional sample data for layout preview.
           </div>
         ) : null}
+        {contactNotice ? (
+          <div className="mb-4 rounded-2xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">
+            {contactNotice}
+          </div>
+        ) : null}
         {ignoreNotice ? (
           <div className="mb-4 rounded-2xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">
             {ignoreNotice}
@@ -354,19 +508,35 @@ export default function App() {
         {tab === 'overview' ? (
           <Overview data={activeData} hideTest={hideTest} onOpenCalendar={() => setTab('calendar')} />
         ) : null}
-        {tab === 'calendar' ? <CalendarView bookings={activeData.bookings} hideTest={hideTest} /> : null}
+        {tab === 'calendar' ? <CalendarView bookings={activeData.bookings} hideTest={hideTest} contacts={contacts} /> : null}
         {tab === 'bookings' ? <BookingsView
             bookings={data.bookings}
             hideTest={hideTest}
             ignoredState={ignoredState}
             onIgnore={(row) => void ignoreBooking(row)}
             onRestore={(row) => void restoreBooking(row)}
+            contacts={contacts}
           /> : null}
-        {tab === 'callbacks' ? <CallbacksView callbacks={data.callbacks} hideTest={hideTest} /> : null}
-        {tab === 'recordings' ? <RecordingsView recordings={data.recordings} hideTest={hideTest} /> : null}
+        {tab === 'callbacks' ? <CallbacksView callbacks={data.callbacks} hideTest={hideTest} contacts={contacts} /> : null}
+        {tab === 'recordings' ? (
+          <RecordingsView
+            recordings={data.recordings}
+            hideTest={hideTest}
+            contacts={contacts}
+            onRename={(row, name) => void renameCall(row, name)}
+          />
+        ) : null}
         {tab === 'signwell' ? <SignWellView documents={data.documents} hideTest={hideTest} /> : null}
         {tab === 'leads' ? <LeadsView leads={visible.leads} /> : null}
         {tab === 'bills' ? <BillsView /> : null}
+        {tab === 'contacts' ? (
+          <ContactsView
+            contacts={contactList}
+            hideTest={hideTest}
+            onSave={saveContactFromView}
+            onDelete={deleteContactFromView}
+          />
+        ) : null}
       </main>
     </div>
   )

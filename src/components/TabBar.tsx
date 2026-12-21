@@ -8,6 +8,7 @@ const TABS: { id: TabId; label: string }[] = [
   { id: 'recordings', label: 'Calls' },
   { id: 'signwell', label: 'SignWell' },
   { id: 'leads', label: 'Leads' },
+  { id: 'contacts', label: 'Contacts' },
 ]
 
 type Props = {

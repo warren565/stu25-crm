@@ -159,3 +159,28 @@ export async function updateBookingStatus(rawToken: string, rowId: number, statu
     throw new Error('Baserow update failed (' + response.status + ').')
   }
 }
+
+/**
+ * Rename a call recording's Business_Name in Baserow (Call Recordings table).
+ * Throws on failure so the caller can keep the local contact name instead.
+ */
+export async function updateRecordingName(rawToken: string, rowId: number, name: string): Promise<void> {
+  const token = cleanToken(rawToken)
+  if (!token) throw new Error('No Baserow token.')
+  const url =
+    BASEROW_ORIGIN + '/api/database/rows/table/' + TABLES.recordings + '/' + rowId + '/?user_field_names=true'
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: 'PATCH',
+      headers: { Authorization: 'Token ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ Business_Name: name }),
+      cache: 'no-store',
+    })
+  } catch {
+    throw new Error('Could not reach Baserow.')
+  }
+  if (!response.ok) {
+    throw new Error('Baserow update failed (' + response.status + ').')
+  }
+}
