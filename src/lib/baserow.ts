@@ -184,3 +184,28 @@ export async function updateRecordingName(rawToken: string, rowId: number, name:
     throw new Error('Baserow update failed (' + response.status + ').')
   }
 }
+
+/**
+ * Set a SignWell Documents row's Status (e.g. "Ignored" when Warren ignores a stale
+ * pending agreement, or the previous status on Restore). Status is a text field.
+ */
+export async function updateSignWellStatus(rawToken: string, rowId: number, status: string): Promise<void> {
+  const token = cleanToken(rawToken)
+  if (!token) throw new Error('No Baserow token.')
+  const url =
+    BASEROW_ORIGIN + '/api/database/rows/table/' + TABLES.documents + '/' + rowId + '/?user_field_names=true'
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: 'PATCH',
+      headers: { Authorization: 'Token ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ Status: status }),
+      cache: 'no-store',
+    })
+  } catch {
+    throw new Error('Could not reach Baserow.')
+  }
+  if (!response.ok) {
+    throw new Error('Baserow update failed (' + response.status + ').')
+  }
+}

@@ -3,7 +3,7 @@ import { ConnectScreen } from './components/ConnectScreen'
 import { Header } from './components/Header'
 import { TabBar } from './components/TabBar'
 import { buildDemoData } from './data/demo'
-import { fetchCrmData, updateBookingStatus, updateRecordingName } from './lib/baserow'
+import { fetchCrmData, updateBookingStatus, updateRecordingName, updateSignWellStatus } from './lib/baserow'
 import {
   CONTACTS_EVENT,
   buildContacts,
@@ -59,6 +59,14 @@ import { LeadsView } from './views/LeadsView'
 import { Overview } from './views/Overview'
 import { RecordingsView } from './views/RecordingsView'
 import { SignWellView } from './views/SignWellView'
+import {
+  isIgnoredSignWell,
+  readIgnoredSignWell,
+  readSignWellPrevStatuses,
+  reconcileIgnoredSignWell,
+  writeIgnoredSignWell,
+  writeSignWellPrevStatuses,
+} from './lib/ignoredSignwell'
 import { ContactsView, type ContactDraft } from './views/ContactsView'
 
 function initialToken(): string {
@@ -80,6 +88,8 @@ export default function App() {
   const [autoRefresh, setAutoRefresh] = useState(readAutoRefresh)
   const [ignoredState, setIgnoredState] = useState<IgnoredState>(readIgnoredState)
   const [ignoreNotice, setIgnoreNotice] = useState('')
+  const [ignoredSignWell, setIgnoredSignWell] = useState<IgnoredState>(readIgnoredSignWell)
+  const [signWellIgnoreNotice, setSignWellIgnoreNotice] = useState('')
   const [contacts, setContacts] = useState<ContactMap>(readContacts)
   const [contactNotice, setContactNotice] = useState('')
   const nameQueueRunning = useRef(false)
@@ -167,6 +177,109 @@ export default function App() {
       }
     })
   }
+
+
+  // ---- SignWell Ignore / Restore (separate local mirror from bookings) ----
+  const documentsRef = useRef<BaserowRow[]>([])
+  const signWellWriteQueue = useRef(new Map<number, Promise<void>>())
+  function enqueueSignWellWrite(id: number, job: () => Promise<void>): Promise<void> {
+    const prev = signWellWriteQueue.current.get(id) ?? Promise.resolve()
+    const next = prev.then(job, job)
+    signWellWriteQueue.current.set(id, next)
+    return next
+  }
+  function saveIgnoredSignWell(next: IgnoredState) {
+    setIgnoredSignWell(next)
+    writeIgnoredSignWell(next)
+  }
+  function setLocalDocumentStatus(id: number, status: string) {
+    setData((current) => ({
+      ...current,
+      documents: current.documents.map((row) => (row.id === id ? { ...row, Status: status } : row)),
+    }))
+  }
+
+  async function ignoreSignWellDoc(row: BaserowRow) {
+    const current = field(row, 'Status', 'status')
+    if (current && !hasIgnoredStatus(row)) {
+      writeSignWellPrevStatuses({ ...readSignWellPrevStatuses(), [String(row.id)]: current })
+    }
+    saveIgnoredSignWell(markIgnored(ignoredSignWell, row.id))
+    setSignWellIgnoreNotice('')
+    if (demo || !token) return
+    await enqueueSignWellWrite(row.id, async () => {
+      try {
+        await updateSignWellStatus(token, row.id, 'Ignored')
+        setLocalDocumentStatus(row.id, 'Ignored')
+      } catch {
+        setSignWellIgnoreNotice(
+          'Ignored on this device. Baserow could not be updated, so other devices may still show this agreement.',
+        )
+      }
+    })
+  }
+
+  async function restoreSignWellDoc(row: BaserowRow) {
+    const prevMap = readSignWellPrevStatuses()
+    const previous = prevMap[String(row.id)] || 'pending'
+    saveIgnoredSignWell(markRestored(ignoredSignWell, row.id, true))
+    setSignWellIgnoreNotice('')
+    const forgetPrev = () => {
+      const map = readSignWellPrevStatuses()
+      delete map[String(row.id)]
+      writeSignWellPrevStatuses(map)
+    }
+    const clearRestoredFlag = () =>
+      setIgnoredSignWell((current) => {
+        const next = { ...current, restored: current.restored.filter((id) => id !== row.id) }
+        writeIgnoredSignWell(next)
+        return next
+      })
+    if (demo || !token) {
+      clearRestoredFlag()
+      forgetPrev()
+      return
+    }
+    await enqueueSignWellWrite(row.id, async () => {
+      const latest = documentsRef.current.find((item) => item.id === row.id) ?? row
+      if (!hasIgnoredStatus(latest)) {
+        clearRestoredFlag()
+        forgetPrev()
+        return
+      }
+      try {
+        await updateSignWellStatus(token, row.id, previous)
+        setLocalDocumentStatus(row.id, previous)
+        clearRestoredFlag()
+        forgetPrev()
+      } catch {
+        setSignWellIgnoreNotice(
+          'Restored on this device. Baserow could not be updated, so other devices may still show it as ignored.',
+        )
+      }
+    })
+  }
+
+  useEffect(() => {
+    documentsRef.current = data.documents
+  }, [data.documents])
+
+  useEffect(() => {
+    if (data.documents.length === 0) return
+    setIgnoredSignWell((current) => {
+      const next = reconcileIgnoredSignWell(current, data.documents)
+      if (next !== current) writeIgnoredSignWell(next)
+      return next
+    })
+  }, [data.documents])
+
+  useEffect(() => {
+    function onStorageSignWell() {
+      setIgnoredSignWell(readIgnoredSignWell())
+    }
+    window.addEventListener('storage', onStorageSignWell)
+    return () => window.removeEventListener('storage', onStorageSignWell)
+  }, [])
 
   useEffect(() => {
     bookingsRef.current = data.bookings
@@ -402,9 +515,11 @@ export default function App() {
 
   // SignWell agreements still waiting on a signature; respects the Hide Test Rows toggle.
   const signwellPending = useMemo(() => {
-    const docs = hideTest ? data.documents.filter((row) => !isTestRow(row)) : data.documents
+    const docs = (hideTest ? data.documents.filter((row) => !isTestRow(row)) : data.documents).filter(
+      (row) => !isIgnoredSignWell(row, ignoredSignWell),
+    )
     return countPendingSignature(docs)
-  }, [data.documents, hideTest])
+  }, [data.documents, hideTest, ignoredSignWell])
 
   const visible = useMemo(() => {
     if (!hideTest) return data
@@ -527,9 +642,18 @@ export default function App() {
             onRename={(row, name) => void renameCall(row, name)}
           />
         ) : null}
-        {tab === 'signwell' ? <SignWellView documents={data.documents} hideTest={hideTest} /> : null}
+        {tab === 'signwell' ? (
+          <SignWellView
+            documents={data.documents}
+            hideTest={hideTest}
+            ignoredState={ignoredSignWell}
+            onIgnore={(row) => void ignoreSignWellDoc(row)}
+            onRestore={(row) => void restoreSignWellDoc(row)}
+            notice={signWellIgnoreNotice}
+          />
+        ) : null}
         {tab === 'leads' ? <LeadsView leads={visible.leads} /> : null}
-        {tab === 'bills' ? <BillsView /> : null}
+        {tab === 'bills' ? <BillsView recordings={data.recordings} /> : null}
         {tab === 'contacts' ? (
           <ContactsView
             contacts={contactList}

@@ -15,6 +15,18 @@ import {
   type BillItem,
   type MergedBill,
 } from '../lib/bills'
+import {
+  GEMINI_BURN_NOTE,
+  GEMINI_RATE_PER_MINUTE,
+  computeGeminiUsage,
+  formatSinceLabel,
+  formatUsd2,
+  readGeminiBaseline,
+  writeGeminiBaseline,
+  type GeminiBaseline,
+  type GeminiUsage,
+} from '../lib/geminiBurn'
+import type { BaserowRow } from '../types'
 
 type Filter = 'all' | BillCategory
 
@@ -37,7 +49,45 @@ function SummaryTile({ label, value, sub, tone = 'default' }: { label: string; v
   )
 }
 
-function BillCard({ item, onEdit }: { item: MergedBill; onEdit: () => void }) {
+function geminiTone(remaining: number): { text: string; bar: string } {
+  if (remaining < 0.5) return { text: 'text-rose-300', bar: 'bg-rose-500' }
+  if (remaining < 1.5) return { text: 'text-amber-200', bar: 'bg-amber-400' }
+  return { text: 'text-emerald-300', bar: 'bg-emerald-500' }
+}
+
+function GeminiBurnPanel({ usage }: { usage: GeminiUsage }) {
+  const tone = geminiTone(usage.estimatedRemaining)
+  const pct = usage.baselineAmount > 0 ? Math.max(0, Math.min(100, (usage.estimatedRemaining / usage.baselineAmount) * 100)) : 0
+  const agents = (['War', 'Michelle', 'Kelly'] as const)
+    .filter((a) => usage.byAgent[a].calls > 0)
+    .map((a) => a + ' ' + usage.byAgent[a].calls)
+    .join(' · ')
+  return (
+    <div className="mt-3 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3">
+      <p className="text-[11px] uppercase tracking-wide text-zinc-500">Estimated remaining</p>
+      <p className={'text-2xl font-bold ' + tone.text}>
+        {formatUsd2(usage.estimatedRemaining)}{' '}
+        <span className="text-sm font-semibold text-zinc-400">
+          of {formatUsd2(usage.baselineAmount)} {usage.recalibrated ? 'recalibrated' : 'prepaid'}
+        </span>
+      </p>
+      <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-zinc-800" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label="Gemini prepaid remaining">
+        <div className={'h-full rounded-full transition-all ' + tone.bar} style={{ width: pct + '%' }} />
+      </div>
+      <p className="mt-2 text-sm font-semibold text-zinc-100">
+        {usage.calls} call{usage.calls === 1 ? '' : 's'} · {usage.minutes.toFixed(1)} min since {formatSinceLabel(usage.sinceMs)} · ~
+        {formatUsd2(usage.estimatedSpend)} est. burn
+      </p>
+      {agents ? <p className="mt-0.5 text-[11px] text-zinc-400">{agents}</p> : null}
+      <p className="mt-1 text-[11px] leading-snug text-zinc-500">
+        {GEMINI_BURN_NOTE}. Rate: gemini-live-duplex-1 audio session {formatUsd2(GEMINI_RATE_PER_MINUTE)}/min (Google pricing);
+        counts War &amp; Michelle since the paid key was saved, plus Kelly once Kelly moved to the paid key. Thinking tokens are extra.
+      </p>
+    </div>
+  )
+}
+
+function BillCard({ item, onEdit, geminiUsage }: { item: MergedBill; onEdit: () => void; geminiUsage?: GeminiUsage }) {
   const dateText = formatBillDate(item)
   const showAmount = item.amount != null || item.kind === 'bill' || item.kind === 'balance' || item.kind === 'prepaid'
   return (
@@ -65,7 +115,7 @@ function BillCard({ item, onEdit }: { item: MergedBill; onEdit: () => void }) {
       <div className="mt-3 grid grid-cols-2 gap-3">
         {showAmount ? (
           <div>
-            <p className="text-[11px] uppercase tracking-wide text-zinc-500">{item.amountLabel || 'Amount'}</p>
+            <p className="text-[11px] uppercase tracking-wide text-zinc-500">{geminiUsage ? 'Baseline balance' : item.amountLabel || 'Amount'}</p>
             <p className="text-lg font-semibold text-white">{item.amount == null ? '—' : formatMoney(item.amount, item.currency)}</p>
           </div>
         ) : null}
@@ -88,6 +138,8 @@ function BillCard({ item, onEdit }: { item: MergedBill; onEdit: () => void }) {
           <div className="h-full rounded-full bg-emerald-500" style={{ width: Math.max(0, Math.min(100, item.usagePercent)) + '%' }} />
         </div>
       ) : null}
+
+      {geminiUsage ? <GeminiBurnPanel usage={geminiUsage} /> : null}
 
       {item.status ? (
         <p className={'mt-3 text-sm ' + (item.needsEdit && !item.edited ? 'font-semibold text-amber-200' : 'text-zinc-200')}>{item.status}</p>
@@ -243,8 +295,9 @@ function parseAmount(value: string): number | null {
   return Number.isFinite(n) ? n : null
 }
 
-export function BillsView() {
+export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
   const [state, setState] = useState<BillsLocalState>(readBillsState)
+  const [geminiBaseline, setGeminiBaseline] = useState<GeminiBaseline | null>(readGeminiBaseline)
   const [filter, setFilter] = useState<Filter>('all')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
@@ -257,6 +310,7 @@ export function BillsView() {
   useEffect(() => {
     function onStorage() {
       setState(readBillsState())
+      setGeminiBaseline(readGeminiBaseline())
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
@@ -266,6 +320,17 @@ export function BillsView() {
   const byId = (id: string) => items.find((i) => i.id === id)
   const twilio = byId('twilio')
   const gemini = byId('gemini')
+  const snapshotGeminiAmount = BILLS_SNAPSHOT.items.find((i) => i.id === 'gemini')?.amount ?? null
+  const geminiUsage = useMemo(
+    () =>
+      computeGeminiUsage(recordings, {
+        baseline: geminiBaseline,
+        // An edited Gemini amount without a stored baseline time still sets the starting balance.
+        snapshotAmount: geminiBaseline ? snapshotGeminiAmount : (gemini?.amount ?? snapshotGeminiAmount),
+      }),
+    [recordings, geminiBaseline, gemini?.amount, snapshotGeminiAmount],
+  )
+  const hasRecordings = recordings.length > 0
 
   const knownMonthly = items.filter((i) => i.category === 'tools' && i.amount != null && i.amount > 0)
   const knownMonthlyTotal = knownMonthly.reduce((sum, i) => sum + (i.amount ?? 0), 0)
@@ -308,6 +373,14 @@ export function BillsView() {
       if (original && draft.date === dateInputValue(original.date)) edit.date = original.date ?? ''
       if (edit.name === undefined && original) edit.name = original.name
       save({ ...state, edits: { ...state.edits, [id]: edit } })
+      if (id === 'gemini' && amount != null) {
+        const before = gemini?.amount ?? null
+        if (before == null || Math.abs(before - amount) > 1e-9) {
+          const next = { at: new Date().toISOString(), amount }
+          writeGeminiBaseline(next)
+          setGeminiBaseline(next)
+        }
+      }
     }
     setEditingId(null)
   }
@@ -377,9 +450,22 @@ export function BillsView() {
           sub={twilio?.edited ? 'Edited on this phone' : twilio?.checkedLabel ? 'Live · ' + twilio.checkedLabel : ''}
         />
         <SummaryTile
-          label="Gemini prepaid"
-          value={gemini?.amount == null ? '—' : formatMoney(gemini.amount, gemini.currency)}
-          sub={gemini?.amountLabel === 'Remaining' ? 'Remaining (edited)' : '$5.00 added Dec 21 · remaining not in email'}
+          label={hasRecordings ? 'Gemini est. remaining' : 'Gemini prepaid'}
+          value={
+            hasRecordings
+              ? formatUsd2(geminiUsage.estimatedRemaining)
+              : gemini?.amount == null
+                ? '—'
+                : formatMoney(gemini.amount, gemini.currency)
+          }
+          sub={
+            hasRecordings
+              ? 'of ' + formatUsd2(geminiUsage.baselineAmount) + ' · ' + geminiUsage.minutes.toFixed(1) + ' min · ~' + formatUsd2(geminiUsage.estimatedSpend) + ' est. burn'
+              : gemini?.amountLabel === 'Remaining'
+                ? 'Remaining (edited)'
+                : '$5.00 added Dec 21 · remaining not in email'
+          }
+          tone={hasRecordings && geminiUsage.estimatedRemaining < 1.5 ? 'amber' : 'default'}
         />
         <SummaryTile
           label="Known monthly bills"
@@ -421,7 +507,12 @@ export function BillsView() {
             {group.length === 0 ? <p className="text-sm text-zinc-500">Nothing here yet. Use + Add Bill.</p> : null}
             <div className="grid gap-3 md:grid-cols-2">
               {group.map((item) => (
-                <BillCard key={item.id} item={item} onEdit={() => setEditingId(item.id)} />
+                <BillCard
+                  key={item.id}
+                  item={item}
+                  onEdit={() => setEditingId(item.id)}
+                  geminiUsage={item.id === 'gemini' && hasRecordings ? geminiUsage : undefined}
+                />
               ))}
             </div>
           </div>
@@ -435,6 +526,8 @@ export function BillsView() {
           onClick={() => {
             if (window.confirm('Reset Bills & Budget to the synced snapshot? Edits and added bills on this phone will be cleared.')) {
               save({ edits: {}, added: [], deleted: [] })
+              writeGeminiBaseline(null)
+              setGeminiBaseline(null)
             }
           }}
           className="min-h-11 rounded-xl border border-zinc-700 px-3 text-sm font-semibold text-zinc-200 disabled:opacity-40"

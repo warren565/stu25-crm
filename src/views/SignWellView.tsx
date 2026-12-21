@@ -4,10 +4,16 @@ import { countTestRows, field, isTestRow, matchesQuery } from '../lib/fields'
 import { countPendingSignature, signWellBucket, signWellStatus, type SignWellBucket } from '../lib/signwell'
 import type { BaserowRow } from '../types'
 import { Card, SearchField, TestBadge, TestExcludedNote } from '../components/ui'
+import { EMPTY_IGNORED, type IgnoredState } from '../lib/ignored'
+import { isIgnoredSignWell, isStalePendingSignWell, signWellPendingHours } from '../lib/ignoredSignwell'
 
 type Props = {
   documents: BaserowRow[]
   hideTest?: boolean
+  ignoredState?: IgnoredState
+  onIgnore?: (row: BaserowRow) => void
+  onRestore?: (row: BaserowRow) => void
+  notice?: string
 }
 
 type FilterId = 'pending' | 'signed' | 'all'
@@ -84,15 +90,39 @@ function SummaryCard({
   )
 }
 
-export function SignWellView({ documents, hideTest = false }: Props) {
+function pendingAgeLabel(hours: number | null): string {
+  if (hours == null) return ''
+  const days = Math.floor(hours / 24)
+  return days >= 1 ? days + 'd' : Math.floor(hours) + 'h'
+}
+
+export function SignWellView({
+  documents,
+  hideTest = false,
+  ignoredState = EMPTY_IGNORED,
+  onIgnore,
+  onRestore,
+  notice = '',
+}: Props) {
   const [query, setQuery] = useState('')
+  const [showIgnored, setShowIgnored] = useState(false)
   // Pending / Unsigned is the default so unsigned agreements show first.
   const [filter, setFilter] = useState<FilterId>('pending')
 
-  const scoped = useMemo(
+  const inScope = useMemo(
     () => documents.filter((row) => !(hideTest && isTestRow(row))),
     [documents, hideTest],
   )
+  // Ignored agreements are out of every list and count except "Show ignored".
+  const scoped = useMemo(
+    () => inScope.filter((row) => !isIgnoredSignWell(row, ignoredState)),
+    [inScope, ignoredState],
+  )
+  const ignoredRows = useMemo(
+    () => inScope.filter((row) => isIgnoredSignWell(row, ignoredState)),
+    [inScope, ignoredState],
+  )
+  const ignoredCount = ignoredRows.length
 
   const counts = useMemo(() => {
     let signed = 0
@@ -106,7 +136,19 @@ export function SignWellView({ documents, hideTest = false }: Props) {
   }, [scoped])
 
   const visible = useMemo(() => {
-    return scoped.filter((row) => {
+    const pool = showIgnored ? [...scoped, ...ignoredRows] : scoped
+    return pool.filter((row) => {
+      if (showIgnored && isIgnoredSignWell(row, ignoredState)) {
+        return matchesQuery(
+          [
+            field(row, 'Title', 'title'),
+            field(row, 'Recipient_Name', 'recipient_name'),
+            field(row, 'Recipient_Email', 'recipient_email'),
+            field(row, 'Document_ID', 'document_id'),
+          ],
+          query,
+        )
+      }
       const bucket = signWellBucket(row)
       if (filter === 'pending' && bucket !== 'pending') return false
       if (filter === 'signed' && bucket !== 'signed') return false
@@ -121,7 +163,7 @@ export function SignWellView({ documents, hideTest = false }: Props) {
         query,
       )
     })
-  }, [scoped, filter, query])
+  }, [scoped, ignoredRows, showIgnored, ignoredState, filter, query])
 
   const filters: { id: FilterId; label: string; count: number }[] = [
     { id: 'pending', label: 'Pending / Unsigned', count: counts.pending },
@@ -139,7 +181,13 @@ export function SignWellView({ documents, hideTest = false }: Props) {
           </span>
         </h2>
         <TestExcludedNote count={countTestRows(documents)} hidden={hideTest} />
+        {ignoredCount > 0 ? (
+          <span className="block text-[11px] font-medium text-zinc-500">{ignoredCount} ignored</span>
+        ) : null}
       </div>
+      {notice ? (
+        <div className="rounded-2xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">{notice}</div>
+      ) : null}
 
       <div className="grid grid-cols-3 gap-2">
         <SummaryCard
@@ -198,6 +246,23 @@ export function SignWellView({ documents, hideTest = false }: Props) {
 
       <SearchField value={query} onChange={setQuery} placeholder="Search client, agreement, email, or status" />
 
+      {ignoredCount > 0 ? (
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            aria-pressed={showIgnored}
+            onClick={() => setShowIgnored((value) => !value)}
+            className={'min-h-11 rounded-xl border px-3 text-sm font-semibold ' + (
+              showIgnored
+                ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                : 'border-zinc-700 text-zinc-200'
+            )}
+          >
+            {showIgnored ? 'Hide ignored' : 'Show ignored'} ({ignoredCount})
+          </button>
+        </div>
+      ) : null}
+
       {visible.length === 0 ? (
         filter === 'pending' && !query.trim() ? (
           <div className="rounded-2xl border border-dashed border-zinc-700 bg-zinc-900/60 px-4 py-10 text-center">
@@ -231,6 +296,9 @@ export function SignWellView({ documents, hideTest = false }: Props) {
             const completed = field(row, 'Completed_At', 'completed_at')
             const amount = field(row, 'Amount', 'amount')
             const email = field(row, 'Recipient_Email', 'recipient_email')
+            const ignored = isIgnoredSignWell(row, ignoredState)
+            const stale = !ignored && isStalePendingSignWell(row)
+            const ageHours = stale ? signWellPendingHours(row) : null
             return (
               <Card
                 key={row.id}
@@ -255,7 +323,21 @@ export function SignWellView({ documents, hideTest = false }: Props) {
                     ) : null}
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
-                    <SignWellPill bucket={bucket} raw={raw} />
+                    {ignored ? (
+                      <span className="inline-flex rounded-full border border-zinc-500/50 bg-zinc-700/40 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-zinc-300">
+                        Ignored
+                      </span>
+                    ) : (
+                      <SignWellPill bucket={bucket} raw={raw} />
+                    )}
+                    {stale ? (
+                      <span
+                        title={'Pending for ' + pendingAgeLabel(ageHours) + ' (more than 72 hours)'}
+                        className="inline-flex rounded-full border border-amber-400/40 bg-amber-400/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-200/90"
+                      >
+                        Pending &gt;72h · {pendingAgeLabel(ageHours)}
+                      </span>
+                    ) : null}
                     {isTestRow(row) ? <TestBadge /> : null}
                   </div>
                 </div>
@@ -267,15 +349,38 @@ export function SignWellView({ documents, hideTest = false }: Props) {
                 {raw && raw.toLowerCase() !== bucket ? (
                   <p className="mt-1 text-xs text-zinc-500">SignWell status: {raw}</p>
                 ) : null}
-                {url ? (
-                  <a
-                    href={url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mt-3 inline-flex min-h-11 items-center rounded-xl bg-emerald-500 px-3 text-sm font-semibold text-zinc-950"
-                  >
-                    Open in SignWell
-                  </a>
+                {url || ignored || stale ? (
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    {url ? (
+                      <a
+                        href={url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex min-h-11 items-center rounded-xl bg-emerald-500 px-3 text-sm font-semibold text-zinc-950"
+                      >
+                        Open in SignWell
+                      </a>
+                    ) : null}
+                    {ignored && onRestore ? (
+                      <button
+                        type="button"
+                        onClick={() => onRestore(row)}
+                        aria-label="Restore agreement to the pending list"
+                        className="ml-auto inline-flex min-h-11 min-w-[5.5rem] items-center justify-center rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-4 text-sm font-semibold text-emerald-200 active:bg-emerald-500/30"
+                      >
+                        Restore
+                      </button>
+                    ) : stale && onIgnore ? (
+                      <button
+                        type="button"
+                        onClick={() => onIgnore(row)}
+                        aria-label="Ignore agreement and remove it from Pending / Unsigned"
+                        className="ml-auto inline-flex min-h-11 min-w-[5.5rem] items-center justify-center rounded-xl border border-zinc-600 bg-zinc-800 px-4 text-sm font-semibold text-zinc-200 active:bg-zinc-700"
+                      >
+                        Ignore
+                      </button>
+                    ) : null}
+                  </div>
                 ) : null}
               </Card>
             )
