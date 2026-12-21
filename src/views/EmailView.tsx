@@ -180,6 +180,16 @@ export function EmailView({ token, data, demo, onUnreadChange }: Props) {
     return () => window.clearInterval(t)
   }, [load])
 
+  // Refresh right away when App asks (returning to the app, fast outbox poll).
+  useEffect(() => {
+    const onSilent = () => {
+      if (document.hidden) return
+      void load(true)
+    }
+    window.addEventListener('stu25-silent-refresh', onSilent)
+    return () => window.removeEventListener('stu25-silent-refresh', onSilent)
+  }, [load])
+
   useEffect(() => {
     const refresh = () => {
       setState(readEmailState())

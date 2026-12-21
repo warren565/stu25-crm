@@ -2,6 +2,7 @@ import { EditableName } from './EditableName'
 import {
   businessRowKey,
   contactBusinessFor,
+  contactBusinessCleared,
   contactBusinessKeyFor,
   normalizePhone,
   rowPhone,
@@ -69,6 +70,8 @@ export function displayBusiness(
   const phone = rowPhone(row)
   const saved = contactBusinessFor(contacts, phone)
   if (saved) return saved
+  const phoneKey = normalizePhone(phone)
+  if (phoneKey && contactBusinessCleared(phoneKey)) return ''
   const rowKey = businessRowKey(table, row.id)
   if (rowKey in overrides) return overrides[rowKey]
   const contactKey = contactBusinessKeyFor(table, row.id, phone)
@@ -86,6 +89,7 @@ export function displayContactBusiness(
 ): string {
   const saved = contacts[contactKey]?.business?.trim()
   if (saved) return saved
+  if (contactBusinessCleared(contactKey)) return ''
   const key = 'contact:' + contactKey
   if (key in overrides) return overrides[key]
   return derived

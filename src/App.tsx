@@ -14,8 +14,11 @@ import {
 } from './lib/emails'
 import { CONTACTS_EVENT as CONTACTS_EVENT_FOR_EMAIL } from './lib/contacts'
 import { OPEN_TEXT_EVENT, type TextTarget } from './lib/textCompose'
-import { TEXT_STATE_EVENT, countUnreadTexts, fetchTexts, readTextState, type TextItem } from './lib/texts'
+import { TEXT_STATE_EVENT, buildDemoTexts, countUnreadTexts, fetchTexts, readTextState, type TextItem } from './lib/texts'
 import { buildDemoData } from './data/demo'
+
+const SILENT_REFRESH_EVENT = 'stu25-silent-refresh'
+const CASCADE_TABLES = { bookings: 1398837, callbacks: 1398838, recordings: 1398839 } as const
 import {
   updateBookingStatusAndNotes,
   fetchCrmData,
@@ -24,6 +27,7 @@ import {
   updateRecordingName,
   updateSignWellStatus,
   updateLeadWarStatus,
+  batchPatchRows,
 } from './lib/baserow'
 import {
   isBadLead,
@@ -161,6 +165,8 @@ export default function App() {
   const [contacts, setContacts] = useState<ContactMap>(readContacts)
   const [emailItems, setEmailItems] = useState<EmailItem[]>([])
   const [textItems, setTextItems] = useState<TextItem[]>([])
+  const [outboxBump, setOutboxBump] = useState(0)
+  const queuedAt = useRef(0)
   const [textVersion, setTextVersion] = useState(0)
   // Text buttons anywhere in the CRM open the in-app Texts thread/composer (never the phone's Messages app).
   const [textTarget, setTextTarget] = useState<TextTarget | null>(null)
@@ -489,7 +495,15 @@ export default function App() {
     }
   }, [])
 
-  const contactList = useMemo(() => buildContacts(data, contacts, hideTest), [data, contacts, hideTest])
+  const contactList = useMemo(
+    () => buildContacts(data, contacts, hideTest, { texts: textItems, emails: emailItems }),
+    [data, contacts, hideTest, textItems, emailItems],
+  )
+  const testPhones = useMemo(() => new Set(contactList.filter((c) => c.isTest).map((c) => c.phone)), [contactList])
+  const textItemsRef = useRef<TextItem[]>([])
+  useEffect(() => {
+    textItemsRef.current = textItems
+  }, [textItems])
 
   // Business names corrected on this device, kept in sync across open CRM tabs.
   useEffect(() => {
@@ -553,40 +567,21 @@ export default function App() {
    * PATCH every Baserow row (calls, bookings, callbacks, leads) with the same phone.
    */
   async function editContactBusiness(contact: DerivedContact, business: string) {
-    // An empty value is allowed: it clears a wrong business name.
-    const next = business.trim()
-    const key = contact.phone
-    const overrides = readBusinessOverrides()
-    overrides['contact:' + key] = next
-    const targets: { table: BusinessTable; id: number }[] = []
-    const phoneKey = /^(name|lead|row):/.test(key) ? '' : key
-    if (phoneKey) {
-      for (const table of ['recordings', 'bookings', 'callbacks', 'leads'] as BusinessTable[]) {
-        for (const item of data[table]) {
-          if (normalizePhone(rowPhone(item)) === phoneKey) {
-            targets.push({ table, id: item.id })
-            overrides[businessRowKey(table, item.id)] = next
-          }
-        }
-      }
-    }
-    applyBusinessOverrides(overrides)
-    saveContactBusiness(key, contact.phoneRaw, next)
-    setContacts(readContacts())
-    for (const table of ['recordings', 'bookings', 'callbacks', 'leads'] as BusinessTable[]) {
-      const ids = new Set(targets.filter((t) => t.table === table).map((t) => t.id))
-      if (ids.size) setRowBusiness(table, ids, next)
-    }
-    setContactNotice('')
-    if (demo || !token) {
-      setContactNotice('Business name saved on this device (Demo Mode does not write to Baserow).')
+    // Unified: cascades to Texts, Bookings, Callbacks, Calls (and Leads business overrides).
+    const phoneRaw = contact.phoneRaw || (contact.phone.startsWith('name:') ? '' : contact.phone)
+    if (/^(name|lead|row|email):/.test(contact.phone)) {
+      // No phone to match on: keep the previous per-contact behaviour.
+      saveContactBusiness(contact.phone, contact.phoneRaw, business.trim())
+      setContacts(readContacts())
       return
     }
-    const results = await Promise.allSettled(targets.map((t) => updateBusinessName(token, t.table, t.id, next)))
-    if (results.some((r) => r.status === 'rejected')) {
-      setContactNotice(
-        'Business name saved on this device and shown everywhere here. Baserow could not be updated (it may be read-only or offline).',
-      )
+    await cascadeContactEdit(contact.phone, phoneRaw, { business: business.trim() })
+    // Leads rows share the business field too.
+    const phoneKey = contact.phone
+    const leadIds = data.leads.filter((l) => normalizePhone(rowPhone(l)) === phoneKey).map((l) => l.id)
+    if (leadIds.length) {
+      setRowBusiness('leads', new Set(leadIds), business.trim())
+      if (!demo && token) await Promise.allSettled(leadIds.map((id) => updateBusinessName(token, 'leads', id, business.trim())))
     }
   }
 
@@ -696,31 +691,171 @@ export default function App() {
     }
   }
 
+  /**
+   * Unified contact edit (Texts thread header or Contacts tab): Contacts is the source of truth.
+   * 1. Save the name / business on the phone-linked contact (stu25_contacts_v1) so every tab shows it.
+   * 2. Update local rows immediately: Text Messages, Bookings, Callbacks.
+   * 3. Live mode: PATCH every Baserow row with the same normalized phone:
+   *    Text Messages 1399328 Contact_Name / Business_Name, Bookings 1398837 Caller_Name / Business_Name,
+   *    Callbacks 1398838 Caller_Name / Business_Name, Call Recordings 1398839 Business_Name (business only;
+   *    recordings have no caller-name column and Business_Name there is the business that was called).
+   * Demo Mode only updates local state.
+   */
+  async function cascadeContactEdit(
+    key: string,
+    phoneRaw: string,
+    patch: { name?: string; business?: string },
+    notes?: string,
+  ) {
+    const editName = patch.name !== undefined
+    const editBusiness = patch.business !== undefined
+    const name = (patch.name ?? '').trim()
+    const business = (patch.business ?? '').trim()
+    const phoneKey = /^(name|lead|row|email):/.test(key) ? '' : key
+
+    if (editName) {
+      const existing = readContacts()[key]
+      if (name) {
+        saveContact({
+          phone: key,
+          phoneRaw: phoneRaw || existing?.phoneRaw || '',
+          name,
+          business: existing?.business || rawContactBusiness(key),
+          relationship: existing?.relationship || '',
+          notes: notes !== undefined ? notes : existing?.notes || '',
+          updatedAt: new Date().toISOString(),
+          custom: true,
+        })
+      } else {
+        clearContactName(key, phoneRaw)
+      }
+    } else if (notes !== undefined) {
+      const existing = readContacts()[key]
+      if (existing) saveContact({ ...existing, notes })
+    }
+    if (editBusiness) {
+      saveContactBusiness(key, phoneRaw, business)
+      const overrides = readBusinessOverrides()
+      overrides['contact:' + key] = business
+      if (phoneKey) {
+        for (const table of ['recordings', 'bookings', 'callbacks', 'leads'] as BusinessTable[]) {
+          for (const item of data[table]) {
+            if (normalizePhone(rowPhone(item)) === phoneKey) overrides[businessRowKey(table, item.id)] = business
+          }
+        }
+      }
+      applyBusinessOverrides(overrides)
+    }
+    setContacts(readContacts())
+
+    // Local rows: instant update everywhere.
+    const currentTexts = textItemsRef.current
+    const sameText = (t: TextItem) => Boolean(phoneKey) && normalizePhone(t.threadPhone) === phoneKey
+    const textTargets = currentTexts.filter(sameText)
+    if (phoneKey) {
+      setTextItems((prev) =>
+        prev.map((t) =>
+          sameText(t)
+            ? { ...t, ...(editName ? { contactName: name } : {}), ...(editBusiness ? { businessName: business } : {}) }
+            : t,
+        ),
+      )
+    }
+    const sameRow = (row: BaserowRow) => Boolean(phoneKey) && normalizePhone(rowPhone(row)) === phoneKey
+    const bookingTargets = data.bookings.filter(sameRow)
+    const callbackTargets = data.callbacks.filter(sameRow)
+    const recordingTargets = data.recordings.filter(sameRow)
+    setData((current) => ({
+      ...current,
+      bookings: current.bookings.map((row) =>
+        sameRow(row)
+          ? { ...row, ...(editName ? { Caller_Name: name } : {}), ...(editBusiness ? { Business_Name: business } : {}) }
+          : row,
+      ),
+      callbacks: current.callbacks.map((row) =>
+        sameRow(row)
+          ? { ...row, ...(editName ? { Caller_Name: name } : {}), ...(editBusiness ? { Business_Name: business } : {}) }
+          : row,
+      ),
+      recordings: editBusiness
+        ? current.recordings.map((row) => (sameRow(row) ? { ...row, Business_Name: business } : row))
+        : current.recordings,
+    }))
+
+    setContactNotice('')
+    if (demo || !token) {
+      setContactNotice('Saved on this device (Demo Mode does not write to Baserow).')
+      return
+    }
+    const jobs: Promise<void>[] = []
+    const textIds = textTargets.filter((t) => t.id > 0).map((t) => t.id)
+    if (textIds.length) {
+      jobs.push(
+        batchPatchRows(
+          token,
+          1399328,
+          textIds.map((id) => ({
+            id,
+            ...(editName ? { Contact_Name: name } : {}),
+            ...(editBusiness ? { Business_Name: business } : {}),
+          })),
+        ),
+      )
+    }
+    const rowPatch = {
+      ...(editName ? { Caller_Name: name } : {}),
+      ...(editBusiness ? { Business_Name: business } : {}),
+    }
+    if (bookingTargets.length) jobs.push(batchPatchRows(token, CASCADE_TABLES.bookings, bookingTargets.map((r) => ({ id: r.id, ...rowPatch }))))
+    if (callbackTargets.length) jobs.push(batchPatchRows(token, CASCADE_TABLES.callbacks, callbackTargets.map((r) => ({ id: r.id, ...rowPatch }))))
+    if (editBusiness && recordingTargets.length) {
+      jobs.push(batchPatchRows(token, CASCADE_TABLES.recordings, recordingTargets.map((r) => ({ id: r.id, Business_Name: business }))))
+    }
+    const results = await Promise.allSettled(jobs)
+    if (results.some((r) => r.status === 'rejected')) {
+      setContactNotice(
+        'Saved on this device and shown everywhere for this number. Baserow could not be updated (it may be read-only or offline).',
+      )
+    } else if (jobs.length) {
+      setContactNotice('Contact saved and synced to every matching row in Baserow.')
+    }
+  }
+
   function saveContactFromView(contact: DerivedContact | null, draft: ContactDraft) {
-    if (contact && !draft.name.trim()) {
-      // Inline clear of a contact's name.
-      clearContactName(contact.phone, contact.phoneRaw)
-      saveContactBusiness(contact.phone, contact.phoneRaw, draft.business.trim())
+    if (!contact) {
+      // New contact from + Add Contact (local saved contact).
+      const phoneRaw = draft.phone.trim()
+      const key = normalizePhone(phoneRaw) || 'name:' + draft.name.trim().toLowerCase()
+      const existing = contacts[key]
+      setContacts(
+        saveContact({
+          phone: key,
+          phoneRaw,
+          name: draft.name.trim(),
+          business: draft.business.trim(),
+          relationship: existing?.relationship || '',
+          notes: draft.notes.trim(),
+          updatedAt: new Date().toISOString(),
+          custom: true,
+        }),
+      )
+      if (draft.business.trim()) saveContactBusiness(key, phoneRaw, draft.business.trim())
       setContacts(readContacts())
       return
     }
-    const phoneRaw = contact ? contact.phoneRaw || (contact.phone.startsWith('name:') ? '' : contact.phone) : draft.phone.trim()
-    const key = contact
-      ? contact.phone
-      : normalizePhone(phoneRaw) || 'name:' + draft.name.trim().toLowerCase()
-    const existing = contacts[key]
-    setContacts(
-      saveContact({
-        phone: key,
-        phoneRaw,
-        name: draft.name.trim(),
-        business: draft.business.trim(),
-        relationship: existing?.relationship || contact?.relationship || '',
-        notes: draft.notes.trim(),
-        updatedAt: new Date().toISOString(),
-        custom: true,
-      }),
-    )
+    const phoneRaw = contact.phoneRaw || (contact.phone.startsWith('name:') ? '' : contact.phone)
+    const patch: { name?: string; business?: string } = {}
+    if (draft.name.trim() !== contact.name.trim()) patch.name = draft.name.trim()
+    if (draft.business.trim() !== contact.business.trim()) patch.business = draft.business.trim()
+    const notesChanged = draft.notes.trim() !== (contact.notes || '').trim()
+    if (patch.name === undefined && patch.business === undefined && !notesChanged) return
+    void cascadeContactEdit(contact.phone, phoneRaw, patch, notesChanged ? draft.notes.trim() : undefined)
+  }
+
+  function editContactFromTexts(phone: string, patch: { name?: string; business?: string }) {
+    const key = normalizePhone(phone)
+    if (!key) return
+    void cascadeContactEdit(key, phone, patch)
   }
 
   function deleteContactFromView(contact: DerivedContact) {
@@ -824,6 +959,88 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisible)
     }
   }, [demo, loadLive, token])
+
+  // Returning to the CRM (iPhone Safari app/tab switch, bfcache restore, window focus):
+  // refresh silently right away, debounced 2s so visibilitychange + focus + pageshow fire once.
+  const lastWakeRefresh = useRef(0)
+  useEffect(() => {
+    if (demo || !token) return
+    const wake = () => {
+      if (document.visibilityState !== 'visible') return
+      const now = Date.now()
+      if (now - lastWakeRefresh.current < 2000) return
+      lastWakeRefresh.current = now
+      const el = document.activeElement as HTMLElement | null
+      const editing = Boolean(
+        el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable),
+      )
+      if (editing) {
+        silentRefreshDeferred.current = true
+        return
+      }
+      if (liveFetchInFlight.current > 0) return
+      void loadLive(token)
+      window.dispatchEvent(new Event(SILENT_REFRESH_EVENT))
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') wake()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('focus', wake)
+    window.addEventListener('pageshow', wake)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('focus', wake)
+      window.removeEventListener('pageshow', wake)
+    }
+  }, [demo, loadLive, token])
+
+  // Fast 5s poll while any text or email is still Outbox_Pending (Queued), so a Queued
+  // message flips to Sent / Failed / Blocked within seconds. Back to the normal 30s refresh after.
+  const outboxPending = useMemo(
+    () =>
+      textItems.some((t) => (t.status || '').toLowerCase() === 'outbox_pending') ||
+      emailItems.some((e) => (e.status || '').toLowerCase() === 'outbox_pending'),
+    [textItems, emailItems],
+  )
+  useEffect(() => {
+    if (demo || !token) return
+    // Right after Send, keep polling for up to 20s even before the Queued row shows up in App state.
+    const recentlyQueued = () => Date.now() - queuedAt.current < 20000
+    if (!outboxPending && !recentlyQueued()) return
+    let stopped = false
+    let id = 0
+    const poll = async () => {
+      if (stopped || document.visibilityState !== 'visible') return
+      try {
+        const [texts, emails] = await Promise.all([fetchTexts(token), fetchEmails(token)])
+        if (stopped) return
+        setTextItems((prev) => {
+          const ids = new Set(texts.items.map((i) => i.messageId))
+          // Keep optimistic rows that Baserow has not returned yet.
+          const pendingLocal = prev.filter((i) => i.id < 0 && !ids.has(i.messageId))
+          return [...texts.items, ...pendingLocal]
+        })
+        setEmailItems(emails.items)
+        window.dispatchEvent(new Event(SILENT_REFRESH_EVENT))
+        const stillPending =
+          texts.items.some((t) => (t.status || '').toLowerCase() === 'outbox_pending') ||
+          emails.items.some((e) => (e.status || '').toLowerCase() === 'outbox_pending')
+        if (!stillPending && !recentlyQueued()) {
+          stopped = true
+          window.clearInterval(id)
+        }
+      } catch {
+        // Silent: the next tick retries.
+      }
+    }
+    id = window.setInterval(() => void poll(), 5000)
+    void poll()
+    return () => {
+      stopped = true
+      window.clearInterval(id)
+    }
+  }, [demo, token, outboxPending, outboxBump])
 
   useEffect(() => {
     if (!autoRefresh || demo || !token) return
@@ -1127,6 +1344,7 @@ export default function App() {
   function startDemo() {
     setDemo(true)
     setData(buildDemoData())
+    setTextItems(buildDemoTexts())
     setLastSync(new Date())
     setError('')
   }
@@ -1281,7 +1499,23 @@ export default function App() {
         ) : null}
         {tab === 'bills' ? <BillsView recordings={data.recordings} /> : null}
         {tab === 'email' ? <EmailView token={token} data={data} demo={demo} /> : null}
-        {tab === 'texts' ? <TextsView token={token} demo={demo} openTarget={textTarget} onTargetHandled={() => setTextTarget(null)} /> : null}
+        {tab === 'texts' ? (
+          <TextsView
+            token={token}
+            demo={demo}
+            openTarget={textTarget}
+            onTargetHandled={() => setTextTarget(null)}
+            items={textItems}
+            onItemsChange={setTextItems}
+            contacts={contacts}
+            testPhones={testPhones}
+            onEditContact={editContactFromTexts}
+            onQueued={() => {
+              queuedAt.current = Date.now()
+              setOutboxBump((v) => v + 1)
+            }}
+          />
+        ) : null}
         {tab === 'payments' ? <PaymentsView token={token} demo={demo} /> : null}
         {tab === 'contacts' ? (
           <ContactsView

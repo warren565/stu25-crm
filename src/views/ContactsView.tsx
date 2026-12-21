@@ -102,7 +102,7 @@ export function ContactsView({ contacts, onSave, onDelete, savedContacts = {}, b
   const visible = useMemo(
     () =>
       contacts.filter((c) =>
-        matchesQuery([c.name, c.business, c.notes, c.relationship, c.phoneRaw, c.phone, formatPhone(c.phoneRaw)], query),
+        matchesQuery([c.name, c.business, c.notes, c.relationship, c.phoneRaw, c.phone, c.email ?? '', formatPhone(c.phoneRaw)], query),
       ),
     [contacts, query],
   )
@@ -115,7 +115,7 @@ export function ContactsView({ contacts, onSave, onDelete, savedContacts = {}, b
             Contacts <span className="text-base font-medium text-zinc-400">({contacts.length})</span>
           </h2>
           <p className="text-xs text-zinc-500">
-            Saved names show on every call, booking and callback from the same number. Double-click a name (or tap {'\u270e'}) to rename.
+            Every contact from Texts, Bookings, Callbacks, Calls, Emails, SignWell and Leads, merged by phone. Saved names show everywhere for the same number. Double-click a name (or tap {'\u270e'}) to rename.
           </p>
         </div>
         <button

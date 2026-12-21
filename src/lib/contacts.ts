@@ -1,4 +1,4 @@
-import { field, isTestRow } from './fields'
+import { TEST_PHONE_LAST10, field, isTestRow } from './fields'
 import type { BaserowRow, CrmData } from '../types'
 
 export const CONTACTS_KEY = 'stu25_contacts_v1'
@@ -96,7 +96,14 @@ function writeRawContacts(map: Record<string, unknown>): void {
 
 export function saveContact(contact: Contact): ContactMap {
   const raw = readRawContacts()
-  raw[contact.phone] = { ...contact, custom: true, updatedAt: new Date().toISOString() }
+  const prev = raw[contact.phone] as Record<string, unknown> | undefined
+  const keepCleared = Boolean(prev && prev.businessCleared === true && !contact.business.trim())
+  raw[contact.phone] = {
+    ...contact,
+    custom: true,
+    updatedAt: new Date().toISOString(),
+    ...(keepCleared ? { businessCleared: true } : {}),
+  }
   writeRawContacts(raw)
   return readContacts()
 }
@@ -162,6 +169,7 @@ export function saveContactBusiness(key: string, phoneRaw: string, business: str
     phoneRaw: str(prev?.phoneRaw) || phoneRaw,
     name: deleted ? '' : str(prev?.name),
     business,
+    businessCleared: !business.trim(),
     relationship: str(prev?.relationship),
     notes: str(prev?.notes),
     updatedAt: new Date().toISOString(),
@@ -200,6 +208,8 @@ export type DerivedContact = Contact & {
   isTest: boolean
   saved: boolean
   sources: string[]
+  /** Email address when the contact came from Emails / SignWell / Leads (may be the only identifier). */
+  email?: string
 }
 
 function parseTime(raw: string): number | null {
@@ -210,7 +220,11 @@ function parseTime(raw: string): number | null {
 }
 
 function isGenericName(name: string): boolean {
-  return !name || /^(unknown|unknown caller|unnamed|inbound call|outbound call|call)\b/i.test(name.trim())
+  return (
+    !name ||
+    /^(unknown|unknown caller|unnamed|inbound call|outbound call|call)\b/i.test(name.trim()) ||
+    /^(not found|n\/a|none|-)$/i.test(name.trim())
+  )
 }
 
 /** Caller name written into call Notes as "caller=..." (inbound calls often store it there). */
@@ -227,67 +241,191 @@ export function isInboundCall(row: BaserowRow): boolean {
   return /(^|[-_])in[-_]/i.test(field(row, 'Call_SID', 'call_sid'))
 }
 
+export function normalizeEmail(email: string): string {
+  const e = (email ?? '').trim().toLowerCase()
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) ? e : ''
+}
+
+/** Extra CRM sources that are loaded outside CrmData (Texts and Emails live in their own private tables). */
+export type ContactExtras = {
+  texts?: { threadPhone: string; contactName: string; businessName: string; sentAt: string; status?: string; source?: string }[]
+  emails?: {
+    fromName: string
+    fromEmail: string
+    toEmail: string
+    direction: string
+    matchedEntity: string
+    receivedAt: string
+    status?: string
+  }[]
+}
+
+export type ContactSourceName = 'Texts' | 'Bookings' | 'Callbacks' | 'Calls' | 'Emails' | 'SignWell' | 'Leads'
+
 type Seen = {
   key: string
   phoneRaw: string
-  label: string
+  email: string
+  /** A person's name (caller / contact / recipient). */
+  person: string
   business: string
-  source: 'Calls' | 'Bookings' | 'Callbacks'
+  source: ContactSourceName
   test: boolean
   timeRaw: string
+  ms: number | null
 }
 
+const WARREN_EMAILS = /^(warren@|noreply|no-reply|donotreply)/i
+
 /**
- * Build the Contacts list: saved contacts plus distinct named callers/businesses
- * from Calls, Bookings and Callbacks, merged by normalized phone number.
+ * Build the Contacts list: the unified source of truth for every person/business in the CRM.
+ * Pulls saved contacts plus every named or active contact from Texts, Bookings, Callbacks,
+ * Calls, Emails, SignWell Documents and Leads, merged by normalized phone (or email when a
+ * row has no phone). Test contacts are never dropped: they are flagged isTest and shown
+ * with a Test badge. A name Warren saved/edited on the contact always wins over row names,
+ * so stale names never come back.
  */
-export function buildContacts(data: CrmData, saved: ContactMap, hideTest: boolean): DerivedContact[] {
+export function buildContacts(
+  data: CrmData,
+  saved: ContactMap,
+  _hideTest: boolean,
+  extras: ContactExtras = {},
+): DerivedContact[] {
   const raw = readRawContacts()
   const seen: Seen[] = []
 
-  const collect = (
-    row: BaserowRow,
-    source: Seen['source'],
-    name: string,
-    business: string,
-    timeRaw: string,
-  ) => {
-    const test = isTestRow(row)
-    if (hideTest && test) return
-    const phoneRaw = rowPhone(row)
-    const phoneKey = normalizePhone(phoneRaw)
-    const label = !isGenericName(name) ? name : !isGenericName(business) ? business : ''
-    const key = phoneKey || (label ? 'name:' + label.toLowerCase() : '')
-    if (!key) return
-    seen.push({ key, phoneRaw, label, business, source, test, timeRaw })
+  // Email -> phone links, so email-only rows (Emails, SignWell) merge into the phone contact.
+  const emailToPhone = new Map<string, string>()
+  const linkEmail = (email: string, phone: string) => {
+    const e = normalizeEmail(email)
+    const p = normalizePhone(phone)
+    if (e && p && !emailToPhone.has(e)) emailToPhone.set(e, p)
+  }
+  for (const row of data.bookings) linkEmail(field(row, 'Email', 'email'), rowPhone(row))
+  for (const row of data.callbacks) linkEmail(field(row, 'Email', 'email'), rowPhone(row))
+  for (const row of data.leads) {
+    linkEmail(field(row, 'email'), field(row, 'phone_e164', 'phone'))
   }
 
-  for (const row of data.recordings) {
-    collect(
-      row,
-      'Calls',
-      field(row, 'Caller_Name', 'caller_name') || callerFromNotes(field(row, 'Notes', 'notes', 'Summary', 'summary')),
-      field(row, 'Business_Name', 'business_name'),
-      field(row, 'Recorded_At', 'recorded_at', 'Timestamp', 'timestamp'),
-    )
+  const collect = (opts: {
+    phoneRaw: string
+    email?: string
+    person: string
+    business: string
+    source: ContactSourceName
+    test: boolean
+    timeRaw: string
+  }) => {
+    const phoneRaw = opts.phoneRaw ?? ''
+    const phoneKey = normalizePhone(phoneRaw)
+    const email = normalizeEmail(opts.email ?? '')
+    const person = !isGenericName(opts.person) ? opts.person.trim() : ''
+    const business = !isGenericName(opts.business) ? opts.business.trim() : ''
+    let key = phoneKey
+    let rawPhone = phoneRaw
+    if (!key && email && emailToPhone.has(email)) {
+      key = emailToPhone.get(email) as string
+      rawPhone = key
+    }
+    if (!key && email) key = 'email:' + email
+    if (!key) {
+      const label = person || business
+      if (!label) return
+      key = 'name:' + label.toLowerCase()
+    }
+    seen.push({
+      key,
+      phoneRaw: rawPhone,
+      email,
+      person,
+      business,
+      source: opts.source,
+      test: opts.test || (phoneKey ? phoneKey === TEST_PHONE_LAST10 : false),
+      timeRaw: opts.timeRaw,
+      ms: parseTime(opts.timeRaw),
+    })
+  }
+
+  for (const t of extras.texts ?? []) {
+    collect({
+      phoneRaw: t.threadPhone,
+      person: t.contactName,
+      business: t.businessName,
+      source: 'Texts',
+      test: false,
+      timeRaw: t.sentAt,
+    })
   }
   for (const row of data.bookings) {
-    collect(
-      row,
-      'Bookings',
-      field(row, 'Customer_Name', 'customer_name', 'Caller_Name', 'caller_name'),
-      field(row, 'Business_Name', 'business_name'),
-      field(row, 'Created_At', 'created_at'),
-    )
+    collect({
+      phoneRaw: rowPhone(row),
+      email: field(row, 'Email', 'email'),
+      person: field(row, 'Customer_Name', 'customer_name', 'Caller_Name', 'caller_name'),
+      business: field(row, 'Business_Name', 'business_name'),
+      source: 'Bookings',
+      test: isTestRow(row),
+      timeRaw: field(row, 'Created_At', 'created_at'),
+    })
   }
   for (const row of data.callbacks) {
-    collect(
-      row,
-      'Callbacks',
-      field(row, 'Caller_Name', 'caller_name'),
-      field(row, 'Business_Name', 'business_name'),
-      field(row, 'Created_At', 'created_at'),
-    )
+    collect({
+      phoneRaw: rowPhone(row),
+      email: field(row, 'Email', 'email'),
+      person: field(row, 'Caller_Name', 'caller_name'),
+      business: field(row, 'Business_Name', 'business_name'),
+      source: 'Callbacks',
+      test: isTestRow(row),
+      timeRaw: field(row, 'Created_At', 'created_at'),
+    })
+  }
+  for (const row of data.recordings) {
+    collect({
+      phoneRaw: rowPhone(row),
+      person:
+        field(row, 'Caller_Name', 'caller_name') || callerFromNotes(field(row, 'Notes', 'notes', 'Summary', 'summary')),
+      business: field(row, 'Business_Name', 'business_name'),
+      source: 'Calls',
+      test: isTestRow(row),
+      timeRaw: field(row, 'Recorded_At', 'recorded_at', 'Timestamp', 'timestamp'),
+    })
+  }
+  for (const e of extras.emails ?? []) {
+    const inbound = e.direction !== 'outbound'
+    const addr = inbound ? e.fromEmail : e.toEmail
+    if (!inbound && !e.matchedEntity && !normalizeEmail(addr)) continue
+    if (WARREN_EMAILS.test(normalizeEmail(addr)) && !e.matchedEntity) continue
+    const fromName = inbound && !/@/.test(e.fromName) ? e.fromName : ''
+    collect({
+      phoneRaw: '',
+      email: addr,
+      person: e.matchedEntity ? '' : fromName,
+      business: e.matchedEntity || '',
+      source: 'Emails',
+      test: /\btest\b/i.test(e.status ?? ''),
+      timeRaw: e.receivedAt,
+    })
+  }
+  for (const row of data.documents) {
+    collect({
+      phoneRaw: field(row, 'Recipient_Phone', 'Phone', 'phone'),
+      email: field(row, 'Recipient_Email', 'recipient_email'),
+      person: field(row, 'Recipient_Name', 'recipient_name'),
+      business: '',
+      source: 'SignWell',
+      test: isTestRow(row),
+      timeRaw: field(row, 'Sent_At', 'sent_at'),
+    })
+  }
+  for (const row of data.leads) {
+    collect({
+      phoneRaw: field(row, 'phone_e164', 'phone', 'Phone'),
+      email: field(row, 'email'),
+      person: field(row, 'owner_in_charge'),
+      business: field(row, 'business_name', 'Business_Name'),
+      source: 'Leads',
+      test: isTestRow(row),
+      timeRaw: '',
+    })
   }
 
   const map = new Map<string, DerivedContact>()
@@ -306,9 +444,10 @@ export function buildContacts(data: CrmData, saved: ContactMap, hideTest: boolea
         calls: 0,
         lastCall: '',
         lastCallMs: null,
-        isTest: true,
+        isTest: false,
         saved: false,
         sources: [],
+        email: '',
       }
       map.set(key, entry)
     }
@@ -316,50 +455,89 @@ export function buildContacts(data: CrmData, saved: ContactMap, hideTest: boolea
     return entry
   }
 
+  const rawEntry = (key: string) => {
+    const v = raw[key]
+    return v && typeof v === 'object' ? (v as Record<string, unknown>) : undefined
+  }
   const tombstoned = (key: string) => {
-    const tomb = raw[key] as Record<string, unknown> | undefined
+    const tomb = rawEntry(key)
     return Boolean(
-      tomb && typeof tomb === 'object' && (tomb.deleted === true || tomb.clearedName === true) && !(saved[key] && saved[key].name.trim()),
+      tomb && (tomb.deleted === true || tomb.clearedName === true) && !(saved[key] && saved[key].name.trim()),
     )
   }
 
-  // Pass 1: create contacts for keys that have a real name somewhere.
+  // Group rows per contact.
+  const groups = new Map<string, Seen[]>()
   for (const item of seen) {
-    if (!item.label || tombstoned(item.key)) continue
-    const entry = ensure(item.key, item.phoneRaw)
-    if (!entry.name) entry.name = item.label
+    const arr = groups.get(item.key) ?? []
+    arr.push(item)
+    groups.set(item.key, arr)
   }
+
+  const newestFirst = (a: Seen, b: Seen) => (b.ms ?? -Infinity) - (a.ms ?? -Infinity)
+
+  for (const [key, items] of groups) {
+    const sorted = [...items].sort(newestFirst)
+    const person = sorted.find((i) => i.person)?.person ?? ''
+    const business = sorted.find((i) => i.business)?.business ?? ''
+    // Only surface a contact that is named, or active in a conversation (texts, bookings,
+    // callbacks, calls, emails, SignWell). Bare lead rows with no name are skipped.
+    const active = items.some((i) => i.source !== 'Leads')
+    if (!person && !business && !active) continue
+    const entry = ensure(key, sorted.find((i) => i.phoneRaw)?.phoneRaw ?? '')
+    entry.email = sorted.find((i) => i.email)?.email ?? ''
+    if (!tombstoned(key)) {
+      entry.name = person || business
+    }
+    if (business && business !== entry.name) entry.business = business
+    // Test only when every row behind the contact is a Test row.
+    entry.isTest = items.every((i) => i.test)
+    for (const i of items) {
+      if (!entry.sources.includes(i.source)) entry.sources.push(i.source)
+      if (i.source === 'Calls') {
+        entry.calls += 1
+        if (i.ms != null && (entry.lastCallMs == null || i.ms > entry.lastCallMs)) {
+          entry.lastCallMs = i.ms
+          entry.lastCall = i.timeRaw
+        }
+      }
+    }
+    if (!entry.name && !tombstoned(key)) {
+      // Active but unnamed: show the phone / email so Warren can name it.
+      entry.name = key.startsWith('email:') ? key.slice(6) : entry.phoneRaw ? formatPhone(entry.phoneRaw) : ''
+    }
+  }
+
+  const sourceOrder: ContactSourceName[] = ['Texts', 'Bookings', 'Callbacks', 'Calls', 'Emails', 'SignWell', 'Leads']
+  for (const entry of map.values()) {
+    entry.sources.sort((a, b) => sourceOrder.indexOf(a as ContactSourceName) - sourceOrder.indexOf(b as ContactSourceName))
+  }
+
+  // Saved / edited contacts override row names (Contacts is the source of truth).
   for (const contact of Object.values(saved)) {
     const entry = ensure(contact.phone, contact.phoneRaw)
-    entry.name = contact.name
+    if (contact.name.trim()) entry.name = contact.name
+    else if (contact.clearedName) entry.name = ''
     entry.saved = true
     entry.custom = contact.custom
-    entry.isTest = false
     if (contact.business) entry.business = contact.business
     entry.relationship = contact.relationship
     entry.notes = contact.notes
     entry.updatedAt = contact.updatedAt
   }
-
-  // Pass 2: attach business, sources, call counts and last call date.
-  for (const item of seen) {
-    const entry = map.get(item.key)
-    if (!entry) continue
-    if (!entry.business && item.business && item.business !== entry.name) entry.business = item.business
-    if (!entry.sources.includes(item.source)) entry.sources.push(item.source)
-    if (!entry.saved || item.source) entry.isTest = entry.isTest && item.test
-    if (item.source === 'Calls') {
-      entry.calls += 1
-      const ms = parseTime(item.timeRaw)
-      if (ms != null && (entry.lastCallMs == null || ms > entry.lastCallMs)) {
-        entry.lastCallMs = ms
-        entry.lastCall = item.timeRaw
-      }
+  // Explicitly cleared names stay cleared; explicitly cleared businesses stay cleared.
+  for (const [key, entry] of map) {
+    const r = rawEntry(key)
+    if (!r) continue
+    if (r.clearedName === true && !(typeof r.name === 'string' && r.name.trim())) {
+      entry.name = entry.phoneRaw ? formatPhone(entry.phoneRaw) : key.startsWith('email:') ? key.slice(6) : ''
+      entry.saved = true
     }
+    if (r.businessCleared === true) entry.business = ''
   }
 
   return [...map.values()]
-    .filter((entry) => entry.name.trim())
+    .filter((entry) => entry.name.trim() || entry.business.trim())
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
 }
 
@@ -404,6 +582,7 @@ export function clearContactName(key: string, phoneRaw: string): ContactMap {
     name: '',
     clearedName: true,
     business: str(prev?.business),
+    ...(prev && prev.businessCleared === true ? { businessCleared: true } : {}),
     relationship: str(prev?.relationship),
     notes: str(prev?.notes),
     updatedAt: new Date().toISOString(),
@@ -419,4 +598,10 @@ export function contactNameCleared(contacts: ContactMap, phone: string): boolean
   if (!key) return false
   const c = contacts[key] as (Contact & { clearedName?: boolean }) | undefined
   return Boolean(c && c.clearedName && !c.name.trim())
+}
+
+/** True when the business name for this contact key was explicitly cleared inline. */
+export function contactBusinessCleared(key: string): boolean {
+  const entry = readRawContacts()[key] as Record<string, unknown> | undefined
+  return Boolean(entry && entry.businessCleared === true)
 }

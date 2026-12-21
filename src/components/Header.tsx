@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { BASEROW_APP_URL } from '../types'
+import { BrandMark } from './BrandMark'
 
 export const STU25_SITE_URL = 'https://warren565.github.io/stu25/'
 
@@ -156,12 +157,15 @@ export function Header({
     <header className="sticky top-0 z-30 border-b border-zinc-800 bg-zinc-950/95 backdrop-blur">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 px-4 py-3">
         <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
+          <div className="flex min-w-0 items-start gap-2.5 sm:gap-3">
+            <BrandMark className="mt-0.5 h-10 w-10 shrink-0 drop-shadow-[0_2px_10px_rgba(16,185,129,0.25)] sm:h-11 sm:w-11" />
+            <div className="min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-400">Stu 25</p>
             <h1 className="text-lg font-semibold text-white">CRM + Daily Calendar</h1>
             <p className="text-xs text-zinc-400">
               {demo ? 'Demo Mode · fictional sample data' : `Last sync ${lastSyncLabel}`}
             </p>
+            </div>
           </div>
           <div className="flex shrink-0 items-start gap-2">
             <button

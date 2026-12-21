@@ -24,6 +24,13 @@ import {
   type TextThread,
 } from '../lib/texts'
 import type { TextTarget } from '../lib/textCompose'
+import { EditableName } from '../components/EditableName'
+import { TestBadge } from '../components/ui'
+import {
+  contactBusinessCleared,
+  normalizePhone as contactPhoneKey,
+  type ContactMap,
+} from '../lib/contacts'
 
 type Props = {
   token: string
@@ -31,6 +38,19 @@ type Props = {
   /** Set when a Text button elsewhere in the CRM asked to open a conversation. */
   openTarget?: TextTarget | null
   onTargetHandled?: () => void
+  /** Texts owned by App (unified Contacts source of truth). Falls back to internal loading when absent. */
+  items?: TextItem[]
+  onItemsChange?: (update: (prev: TextItem[]) => TextItem[]) => void
+  /** Saved contacts (stu25_contacts_v1): a saved name/business always wins over the text rows. */
+  contacts?: ContactMap
+  /** Phone keys (last 10 digits) that are Test contacts. */
+  testPhones?: Set<string>
+  /** Inline edit of the thread's Contact Name / Business Name (cascades to every CRM table). */
+  onEditContact?: (phone: string, patch: { name?: string; business?: string }) => void
+  /** Called after a text is queued so App can start the fast outbox poll. */
+  onQueued?: () => void
+  /** Bumped by App to trigger a silent reload (visibility / fast outbox polling). */
+  refreshNonce?: number
 }
 
 type DraftThread = { phone: string; contactName: string; businessName: string }
@@ -299,8 +319,26 @@ function NewTextForm({
   )
 }
 
-export function TextsView({ token, demo, openTarget, onTargetHandled }: Props) {
-  const [items, setItems] = useState<TextItem[]>(() => (demo ? buildDemoTexts() : []))
+export function TextsView({
+  token,
+  demo,
+  openTarget,
+  onTargetHandled,
+  items: controlledItems,
+  onItemsChange,
+  contacts = {},
+  testPhones,
+  onEditContact,
+  onQueued,
+  refreshNonce = 0,
+}: Props) {
+  const [ownItems, setOwnItems] = useState<TextItem[]>(() => (demo ? buildDemoTexts() : []))
+  const controlled = controlledItems !== undefined && onItemsChange !== undefined
+  const items = controlled ? (controlledItems as TextItem[]) : ownItems
+  const setItems = (update: (prev: TextItem[]) => TextItem[]) => {
+    if (controlled) (onItemsChange as (u: (prev: TextItem[]) => TextItem[]) => void)(update)
+    else setOwnItems(update)
+  }
   /** Optimistic / demo outbound rows not yet (or never) returned by Baserow. */
   const [localOut, setLocalOut] = useState<TextItem[]>([])
   const [sendingIds, setSendingIds] = useState<Record<string, boolean>>({})
@@ -329,7 +367,7 @@ export function TextsView({ token, demo, openTarget, onTargetHandled }: Props) {
         const res = await fetchTexts(token)
         setTableId(res.tableId)
         setMissing(!res.tableId)
-        setItems(res.items)
+        setItems(() => res.items)
         const ids = new Set(res.items.map((i) => i.messageId))
         setLocalOut((prev) => prev.filter((m) => !ids.has(m.messageId)))
       } catch (e) {
@@ -366,10 +404,34 @@ export function TextsView({ token, demo, openTarget, onTargetHandled }: Props) {
     }
   }, [])
 
+  // Silent reload when App asks (returning to the app, fast outbox poll).
+  useEffect(() => {
+    if (!refreshNonce || controlled) return
+    void load(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshNonce])
+
+  // Contacts is the source of truth: overlay the saved contact name / business for each number.
+  const applyContactNames = useCallback((m: TextItem): TextItem => {
+      const key = contactPhoneKey(m.threadPhone)
+      const saved = key ? contacts[key] : undefined
+      let contactName = m.contactName
+      let businessName = m.businessName
+      if (saved) {
+        if (saved.name.trim()) contactName = saved.name.trim()
+        else if (saved.clearedName) contactName = ''
+        if (saved.business.trim()) businessName = saved.business.trim()
+      }
+      if (key && contactBusinessCleared(key)) businessName = ''
+      return contactName === m.contactName && businessName === m.businessName ? m : { ...m, contactName, businessName }
+  }, [contacts])
+
+  const namedItems = useMemo(() => items.map(applyContactNames), [items, applyContactNames])
+
   const allItems = useMemo(() => {
-    const ids = new Set(items.map((i) => i.messageId))
-    return [...items, ...localOut.filter((m) => !ids.has(m.messageId))]
-  }, [items, localOut])
+    const ids = new Set(namedItems.map((i) => i.messageId))
+    return [...namedItems, ...localOut.filter((m) => !ids.has(m.messageId)).map(applyContactNames)]
+  }, [namedItems, localOut])
 
   const threads = useMemo(() => groupThreads(allItems, state), [allItems, state])
   const unreadTotal = useMemo(() => countUnreadTexts(allItems, state), [allItems, state])
@@ -501,6 +563,7 @@ export function TextsView({ token, demo, openTarget, onTargetHandled }: Props) {
         body,
       }, messageId)
       setLocalOut((prev) => prev.map((m) => (m.messageId === messageId ? { ...created, messageId } : m)))
+      onQueued?.()
       return true
     } catch (e) {
       setLocalOut((prev) => prev.map((m) => (m.messageId === messageId ? { ...m, status: 'failed' } : m)))
@@ -550,12 +613,47 @@ export function TextsView({ token, demo, openTarget, onTargetHandled }: Props) {
           >
             ← Texts
           </button>
-          <div className="min-w-0 flex-1">
-            <h2 className="truncate text-lg font-bold text-white">{title}</h2>
-            <p className="truncate text-xs text-zinc-400">
-              {[open.businessName && open.contactName ? open.contactName : '', formatPhone(open.phone)].filter(Boolean).join(' · ')}
-              {isNew ? ' · New conversation' : ' · ' + open.messages.length + (open.messages.length === 1 ? ' message' : ' messages')}
-            </p>
+          <div className="min-w-0 flex-1" data-testid="text-thread-header">
+            {onEditContact ? (
+              <>
+                <h2 className="text-lg font-bold text-white" data-testid="thread-contact-name">
+                  <EditableName
+                    value={open.contactName}
+                    emptyLabel={open.businessName ? 'Add contact name' : 'Add name'}
+                    allowEmpty
+                    label={'Edit contact name for ' + formatPhone(open.phone)}
+                    onSave={(name) => onEditContact(open.phone, { name })}
+                  />
+                  {testPhones?.has(contactPhoneKey(open.phone)) ? (
+                    <span className="ml-1 align-middle">
+                      <TestBadge />
+                    </span>
+                  ) : null}
+                </h2>
+                <p className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-zinc-400" data-testid="thread-business-name">
+                  <span className="text-zinc-500">Business:</span>
+                  <EditableName
+                    value={open.businessName}
+                    emptyLabel="Add business name"
+                    allowEmpty
+                    label={'Edit business name for ' + formatPhone(open.phone)}
+                    onSave={(business) => onEditContact(open.phone, { business })}
+                  />
+                </p>
+                <p className="truncate text-xs text-zinc-400">
+                  {formatPhone(open.phone)}
+                  {isNew ? ' · New conversation' : ' · ' + open.messages.length + (open.messages.length === 1 ? ' message' : ' messages')}
+                </p>
+              </>
+            ) : (
+              <>
+                <h2 className="truncate text-lg font-bold text-white">{title}</h2>
+                <p className="truncate text-xs text-zinc-400">
+                  {[open.businessName && open.contactName ? open.contactName : '', formatPhone(open.phone)].filter(Boolean).join(' · ')}
+                  {isNew ? ' · New conversation' : ' · ' + open.messages.length + (open.messages.length === 1 ? ' message' : ' messages')}
+                </p>
+              </>
+            )}
           </div>
           {!isNew ? (
             <div className="flex shrink-0 gap-2">

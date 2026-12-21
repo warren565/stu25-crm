@@ -306,3 +306,31 @@ export async function updateLeadWarStatus(rawToken: string, rowId: number, warSt
     throw new Error('Baserow update failed (' + response.status + ').')
   }
 }
+
+/**
+ * Batch-update rows in any Baserow table (max 100 rows per request).
+ * Used by the unified contact rename so one edit cascades to every matching row.
+ */
+export async function batchPatchRows(
+  rawToken: string,
+  tableId: number,
+  items: (Record<string, string | number> & { id: number })[],
+): Promise<void> {
+  const token = cleanToken(rawToken)
+  if (!token) throw new Error('No Baserow token.')
+  for (let i = 0; i < items.length; i += 100) {
+    const chunk = items.slice(i, i + 100)
+    let response: Response
+    try {
+      response = await fetch(BASEROW_ORIGIN + '/api/database/rows/table/' + tableId + '/batch/?user_field_names=true', {
+        method: 'PATCH',
+        headers: { Authorization: 'Token ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: chunk }),
+        cache: 'no-store',
+      })
+    } catch {
+      throw new Error('Could not reach Baserow.')
+    }
+    if (!response.ok) throw new Error('Baserow update failed (' + response.status + ') for table ' + tableId + '.')
+  }
+}
