@@ -1200,7 +1200,13 @@ export default function App() {
 
         {tab === 'overview' ? (
           <Overview
-            data={{ ...activeData, recordings: activeData.recordings.filter((row) => !heardCallSet.has(row.id)) }}
+            data={{
+              ...activeData,
+              recordings: activeData.recordings.filter((row) => !heardCallSet.has(row.id)),
+              // Overview KPIs skip ignored SignWell docs (and ignored bookings via activeData);
+              // docs restored via Show ignored > Restore count again.
+              documents: activeData.documents.filter((row) => !isIgnoredSignWell(row, ignoredSignWell)),
+            }}
             hideTest={hideTest}
             onOpenCalendar={() => setTab('calendar')}
           />
