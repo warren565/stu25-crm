@@ -35,6 +35,7 @@ import {
   type CrmData,
   type TabId,
 } from './types'
+import { BillsView } from './views/BillsView'
 import { BookingsView } from './views/BookingsView'
 import { CalendarView } from './views/CalendarView'
 import { CallbacksView } from './views/CallbacksView'
@@ -54,7 +55,9 @@ export default function App() {
   const [loading, setLoading] = useState(() => Boolean(initialToken()))
   const [error, setError] = useState('')
   const [lastSync, setLastSync] = useState<Date | null>(null)
-  const [tab, setTab] = useState<TabId>('overview')
+  const [tab, setTab] = useState<TabId>(() =>
+    window.location.hash.replace(/^#/, '').toLowerCase() === 'bills' ? 'bills' : 'overview',
+  )
   const [hideTest, setHideTest] = useState(readHideTest)
   const [autoRefresh, setAutoRefresh] = useState(readAutoRefresh)
   const [ignoredState, setIgnoredState] = useState<IgnoredState>(readIgnoredState)
@@ -355,6 +358,7 @@ export default function App() {
         {tab === 'recordings' ? <RecordingsView recordings={data.recordings} hideTest={hideTest} /> : null}
         {tab === 'signwell' ? <SignWellView documents={data.documents} hideTest={hideTest} /> : null}
         {tab === 'leads' ? <LeadsView leads={visible.leads} /> : null}
+        {tab === 'bills' ? <BillsView /> : null}
       </main>
     </div>
   )

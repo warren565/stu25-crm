@@ -31,7 +31,10 @@ function CountBadge({ count, active }: { count: number | undefined; active: bool
   )
 }
 
+const BILLS_TAB = { id: 'bills' as TabId, label: 'Bills & Budget', short: 'Bills' }
+
 export function TabBar({ active, onChange, counts }: Props) {
+  const billsActive = active === BILLS_TAB.id
   return (
     <>
       <nav className="mx-auto hidden w-full max-w-6xl gap-2 overflow-x-auto px-4 py-3 md:flex">
@@ -48,6 +51,18 @@ export function TabBar({ active, onChange, counts }: Props) {
             <CountBadge count={counts?.[tab.id]} active={active === tab.id} />
           </button>
         ))}
+        {/* Bills & Budget sits right after Leads on desktop. */}
+        <button
+          type="button"
+          onClick={() => onChange(BILLS_TAB.id)}
+          className={`ml-auto min-h-11 shrink-0 rounded-xl border px-4 text-sm font-semibold ${
+            billsActive
+              ? 'border-amber-300 bg-amber-400 text-zinc-950'
+              : 'border-amber-400/50 bg-amber-400/10 text-amber-200'
+          }`}
+        >
+          {BILLS_TAB.label}
+        </button>
       </nav>
 
       <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-800 bg-zinc-950/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
@@ -65,6 +80,18 @@ export function TabBar({ active, onChange, counts }: Props) {
             <CountBadge count={counts?.[tab.id]} active={active === tab.id} />
             </button>
           ))}
+          {/* 8th cell: directly to the right of Leads in the bottom bar on iPhone. */}
+          <button
+            type="button"
+            onClick={() => onChange(BILLS_TAB.id)}
+            className={`min-h-12 rounded-xl border px-1 text-[11px] font-semibold ${
+              billsActive
+                ? 'border-amber-300 bg-amber-400 text-zinc-950'
+                : 'border-amber-400/50 bg-amber-400/10 text-amber-200'
+            }`}
+          >
+            {BILLS_TAB.short}
+          </button>
         </div>
       </nav>
     </>

@@ -8,6 +8,7 @@ export type TabId =
   | 'recordings'
   | 'signwell'
   | 'leads'
+  | 'bills'
 
 export type CalendarRange = 'today' | 'tomorrow' | 'week' | 'upcoming' | 'all'
 
