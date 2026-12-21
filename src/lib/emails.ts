@@ -338,3 +338,152 @@ export function formatEmailTime(iso: string): string {
     minute: '2-digit',
   }).format(d) + ' PT'
 }
+
+// ---------- Full thread bodies ----------
+// The sync stores the whole thread in Snippet (Baserow single-line text keeps newlines):
+//   [[stu25-thread v1]]
+//   [[msg id=<id> dir=inbound|outbound date=<iso>]]
+//   From: ...
+//   To: ...
+//   Cc: ...
+//   Attachments: ...
+//
+//   <body>
+//   [[/msg]]
+
+export const THREAD_MARK = '[[stu25-thread v1]]'
+
+export type ThreadMessage = {
+  id: string
+  direction: 'inbound' | 'outbound'
+  date: string
+  from: string
+  to: string
+  cc: string
+  attachments: string
+  body: string
+}
+
+export function parseThread(snippet: string): ThreadMessage[] | null {
+  const text = (snippet || '').replace(/\r\n/g, '\n')
+  if (!text.trimStart().startsWith(THREAD_MARK)) return null
+  const out: ThreadMessage[] = []
+  const re = /\[\[msg ([^\]]*)\]\]\n([\s\S]*?)\n?\[\[\/msg\]\]/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text))) {
+    const meta: Record<string, string> = {}
+    for (const part of m[1].split(/\s+/)) {
+      const i = part.indexOf('=')
+      if (i > 0) meta[part.slice(0, i)] = part.slice(i + 1)
+    }
+    const lines = m[2].split('\n')
+    const headers: Record<string, string> = {}
+    let i = 0
+    for (; i < lines.length; i++) {
+      const h = /^(From|To|Cc|Attachments):\s?(.*)$/.exec(lines[i])
+      if (!h) break
+      headers[h[1]] = h[2]
+    }
+    out.push({
+      id: meta.id || '',
+      direction: meta.dir === 'outbound' ? 'outbound' : 'inbound',
+      date: meta.date || '',
+      from: headers.From || '',
+      to: headers.To || '',
+      cc: headers.Cc || '',
+      attachments: headers.Attachments || '',
+      body: lines.slice(i).join('\n').trim(),
+    })
+  }
+  return out.length ? out : null
+}
+
+/** Short one-line preview for the list card (never the raw markers). */
+export function previewText(item: EmailItem): string {
+  const msgs = parseThread(item.snippet)
+  const src = msgs ? msgs[msgs.length - 1].body : item.snippet.startsWith(THREAD_MARK) ? '' : item.snippet
+  return src.replace(/\s+/g, ' ').trim()
+}
+
+export function messageCount(item: EmailItem): number {
+  return parseThread(item.snippet)?.length ?? 1
+}
+
+// ---------- CRM outbox ----------
+// Replies / new emails written from the CRM. Thread_ID formats:
+//   reply:<parentThreadId>:<lastGmailMessageId>   (reply inside a thread)
+//   outbox-<timestamp>-new                        (brand-new email)
+
+export type OutboxInfo = { parentThreadId: string; lastMessageId: string; isNew: boolean }
+
+export function outboxInfo(threadId: string): OutboxInfo | null {
+  const t = (threadId || '').trim()
+  let m = /^reply:([^:]+)(?::(.*))?$/.exec(t)
+  if (m) return { parentThreadId: m[1], lastMessageId: m[2] || '', isNew: false }
+  m = /^outbox-\d+-(.+)$/.exec(t)
+  if (m) return { parentThreadId: m[1] === 'new' ? '' : m[1], lastMessageId: '', isNew: m[1] === 'new' }
+  return null
+}
+
+export function isOutboxRow(item: EmailItem): boolean {
+  return outboxInfo(item.threadId) !== null || /^outbox_/i.test(item.status)
+}
+
+export type OutboxInput = {
+  threadId: string
+  toEmail: string
+  subject: string
+  body: string
+  network: EmailNetwork
+  matchedEntity?: string
+}
+
+export async function createOutboxRow(rawToken: string, tableId: number, input: OutboxInput): Promise<EmailItem> {
+  const token = cleanToken(rawToken)
+  if (!token) throw new Error('No Baserow token.')
+  const payload = {
+    Thread_ID: input.threadId,
+    Subject: input.subject,
+    From_Name: 'Warren Thompson',
+    From_Email: 'warren@stu25.com',
+    To_Email: input.toEmail,
+    Snippet: input.body,
+    Received_At: new Date().toISOString(),
+    Direction: 'outbound',
+    Network: input.network,
+    Matched_Entity: input.matchedEntity || '',
+    Status: 'Outbox_Pending',
+  }
+  const response = await fetch(
+    BASEROW_ORIGIN + '/api/database/rows/table/' + tableId + '/?user_field_names=true',
+    {
+      method: 'POST',
+      headers: { Authorization: 'Token ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      cache: 'no-store',
+    },
+  )
+  if (!response.ok) throw new Error('Baserow could not queue this email (' + response.status + ').')
+  return toEmailItem((await response.json()) as BaserowRow)
+}
+
+export function formatFullTime(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return (
+    new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Los_Angeles',
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    }).format(d) + ' PT'
+  )
+}
+
+export function replySubject(subject: string): string {
+  const s = (subject || '').trim()
+  return /^re:/i.test(s) ? s : 'Re: ' + (s || '(no subject)')
+}
