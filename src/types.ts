@@ -1,0 +1,44 @@
+export type BaserowRow = Record<string, unknown> & { id: number }
+
+export type TabId =
+  | 'overview'
+  | 'calendar'
+  | 'bookings'
+  | 'callbacks'
+  | 'recordings'
+  | 'signwell'
+  | 'leads'
+
+export type CalendarRange = 'today' | 'tomorrow' | 'week' | 'upcoming' | 'all'
+
+export type CrmData = {
+  leads: BaserowRow[]
+  bookings: BaserowRow[]
+  callbacks: BaserowRow[]
+  recordings: BaserowRow[]
+  documents: BaserowRow[]
+}
+
+export const EMPTY_DATA: CrmData = {
+  leads: [],
+  bookings: [],
+  callbacks: [],
+  recordings: [],
+  documents: [],
+}
+
+export const TABLES = {
+  leads: 1398836,
+  bookings: 1398837,
+  callbacks: 1398838,
+  recordings: 1398839,
+  documents: 1398840,
+} as const
+
+export const BASEROW_APP_URL =
+  'https://baserow.io/database/902376/table/1398836/2830662'
+
+export const TOKEN_KEY = 'stu25_baserow_token'
+export const HIDE_TEST_KEY = 'stu25_hide_test'
+export const AUTO_REFRESH_KEY = 'stu25_auto_refresh'
+export const PACIFIC_TZ = 'America/Los_Angeles'
