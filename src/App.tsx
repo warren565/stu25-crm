@@ -3,6 +3,7 @@ import { ConnectScreen } from './components/ConnectScreen'
 import { Header } from './components/Header'
 import { TabBar } from './components/TabBar'
 import { EmailView } from './views/EmailView'
+import { PaymentsView } from './views/PaymentsView'
 import {
   EMAIL_STATE_EVENT,
   fetchEmails,
@@ -121,7 +122,7 @@ export default function App() {
   const [tab, setTab] = useState<TabId>(() => {
     const hash = window.location.hash.replace(/^#/, '').toLowerCase()
     if (hash === 'calls' || hash === 'recordings') return 'recordings'
-    return hash === 'bills' || hash === 'signwell' || hash === 'campaigns' || hash === 'email'
+    return hash === 'bills' || hash === 'signwell' || hash === 'campaigns' || hash === 'email' || hash === 'payments'
       ? (hash as TabId)
       : 'overview'
   })
@@ -983,6 +984,7 @@ export default function App() {
         ) : null}
         {tab === 'bills' ? <BillsView recordings={data.recordings} /> : null}
         {tab === 'email' ? <EmailView token={token} data={data} demo={demo} /> : null}
+        {tab === 'payments' ? <PaymentsView token={token} demo={demo} /> : null}
         {tab === 'contacts' ? (
           <ContactsView
             contacts={contactList}

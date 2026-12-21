@@ -10,6 +10,7 @@ const TABS: { id: TabId; label: string }[] = [
   { id: 'campaigns', label: 'Campaigns' },
   { id: 'email', label: 'Email' },
   { id: 'signwell', label: 'SignWell' },
+  { id: 'payments', label: 'Payments' },
   { id: 'leads', label: 'Leads' },
   { id: 'contacts', label: 'Contacts' },
 ]
