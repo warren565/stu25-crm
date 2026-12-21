@@ -1,4 +1,4 @@
-import { TABLES, type BaserowRow, type CrmData } from '../types'
+import { STU25_WORKSPACE_ID, TABLES, type BaserowRow, type CrmData } from '../types'
 
 const BASEROW_ORIGIN = 'https://api.baserow.io'
 const MAX_ATTEMPTS = 5
@@ -119,8 +119,10 @@ async function loadAll(token: string): Promise<CrmData> {
   const callbacks = await fetchTable(token, TABLES.callbacks)
   const recordings = await fetchTable(token, TABLES.recordings)
   const documents = await fetchTable(token, TABLES.documents)
+  const customers = await fetchTable(token, TABLES.customers).catch(() => [] as BaserowRow[])
+  const invoices = await fetchTable(token, TABLES.invoices).catch(() => [] as BaserowRow[])
   const leads = await fetchTable(token, TABLES.leads)
-  return { leads, bookings, callbacks, recordings, documents }
+  return { leads, bookings, callbacks, recordings, documents, customers, invoices }
 }
 
 export function fetchCrmData(rawToken: string): Promise<CrmData> {
@@ -333,4 +335,88 @@ export async function batchPatchRows(
     }
     if (!response.ok) throw new Error('Baserow update failed (' + response.status + ') for table ' + tableId + '.')
   }
+}
+
+
+type BaserowDatabaseToken = {
+  id: number
+  name: string
+  workspace: number
+  key: string
+}
+
+/**
+ * Sign in directly to Baserow with email + password, fetch the Stu 25 workspace
+ * (267280) Database Token, and return only that database token key.
+ * Password and JWT are never stored anywhere.
+ */
+export async function signInWithBaserow(email: string, password: string): Promise<string> {
+  const cleanEmail = email.trim()
+  if (!cleanEmail || !password) {
+    throw new Error('Enter your Baserow email and password.')
+  }
+
+  let authResponse: Response
+  try {
+    authResponse = await fetch(BASEROW_ORIGIN + '/api/user/token-auth/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: cleanEmail, password }),
+      cache: 'no-store',
+    })
+  } catch {
+    throw new Error('Could not reach Baserow. Check your internet connection and try again.')
+  }
+
+  if (authResponse.status === 400 || authResponse.status === 401) {
+    throw new Error('Invalid email or password. Double-check your Baserow login and try again.')
+  }
+  if (!authResponse.ok) {
+    throw new Error('Baserow sign-in failed (' + authResponse.status + '). Please try again.')
+  }
+
+  const authJson = (await authResponse.json()) as {
+    access_token?: string
+    token?: string
+    two_factor_auth?: string
+  }
+
+  if (authJson.two_factor_auth) {
+    throw new Error('This account requires two-factor authentication. Use "Advanced: Use API token" below.')
+  }
+
+  const jwt = (authJson.access_token || authJson.token || '').trim()
+  if (!jwt) {
+    throw new Error('Baserow did not return a session token. Use "Advanced: Use API token" below.')
+  }
+
+  let tokensResponse: Response
+  try {
+    tokensResponse = await fetch(BASEROW_ORIGIN + '/api/database/tokens/', {
+      method: 'GET',
+      headers: { Authorization: 'JWT ' + jwt },
+      cache: 'no-store',
+    })
+  } catch {
+    throw new Error('Signed in, but could not load your Stu 25 database token. Try again.')
+  }
+
+  if (!tokensResponse.ok) {
+    throw new Error('Could not load Baserow database tokens (' + tokensResponse.status + ').')
+  }
+
+  const tokens = (await tokensResponse.json()) as BaserowDatabaseToken[]
+  if (!Array.isArray(tokens) || tokens.length === 0) {
+    throw new Error('No Baserow database token found on this account. Use "Advanced: Use API token" below.')
+  }
+
+  const stu25Token =
+    tokens.find((t) => Number(t.workspace) === STU25_WORKSPACE_ID && cleanToken(t.key)) ??
+    (tokens.length === 1 ? tokens[0] : undefined)
+
+  if (!stu25Token || !cleanToken(stu25Token.key)) {
+    throw new Error('No database token found for the Stu 25 workspace. Paste your token under "Advanced: Use API token".')
+  }
+
+  return cleanToken(stu25Token.key)
 }

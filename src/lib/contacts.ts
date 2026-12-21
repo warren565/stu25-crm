@@ -260,7 +260,7 @@ export type ContactExtras = {
   }[]
 }
 
-export type ContactSourceName = 'Texts' | 'Bookings' | 'Callbacks' | 'Calls' | 'Emails' | 'SignWell' | 'Leads'
+export type ContactSourceName = 'Customers' | 'Texts' | 'Bookings' | 'Callbacks' | 'Calls' | 'Emails' | 'SignWell' | 'Leads'
 
 type Seen = {
   key: string
@@ -346,6 +346,22 @@ export function buildContacts(
     })
   }
 
+  for (const row of data.customers ?? []) {
+    const cName = field(row, 'Customer Name')
+    const cBiz = field(row, 'Business Name')
+    const cPhone = field(row, 'Phone')
+    const cEmail = field(row, 'Email')
+    if (!cName && !cBiz && !cPhone && !cEmail) continue
+    collect({
+      phoneRaw: cPhone,
+      email: cEmail,
+      person: cName,
+      business: cBiz,
+      source: 'Customers',
+      test: isTestRow(row),
+      timeRaw: field(row, 'Created At'),
+    })
+  }
   for (const t of extras.texts ?? []) {
     collect({
       phoneRaw: t.threadPhone,
@@ -508,7 +524,7 @@ export function buildContacts(
     }
   }
 
-  const sourceOrder: ContactSourceName[] = ['Texts', 'Bookings', 'Callbacks', 'Calls', 'Emails', 'SignWell', 'Leads']
+  const sourceOrder: ContactSourceName[] = ['Customers', 'Texts', 'Bookings', 'Callbacks', 'Calls', 'Emails', 'SignWell', 'Leads']
   for (const entry of map.values()) {
     entry.sources.sort((a, b) => sourceOrder.indexOf(a as ContactSourceName) - sourceOrder.indexOf(b as ContactSourceName))
   }

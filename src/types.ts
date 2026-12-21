@@ -14,6 +14,8 @@ export type TabId =
   | 'email'
   | 'texts'
   | 'payments'
+  | 'customers'
+  | 'invoices'
 
 export type CalendarRange = 'today' | 'tomorrow' | 'week' | 'upcoming' | 'all'
 
@@ -23,6 +25,8 @@ export type CrmData = {
   callbacks: BaserowRow[]
   recordings: BaserowRow[]
   documents: BaserowRow[]
+  customers: BaserowRow[]
+  invoices: BaserowRow[]
 }
 
 export const EMPTY_DATA: CrmData = {
@@ -31,6 +35,8 @@ export const EMPTY_DATA: CrmData = {
   callbacks: [],
   recordings: [],
   documents: [],
+  customers: [],
+  invoices: [],
 }
 
 export const TABLES = {
@@ -39,7 +45,12 @@ export const TABLES = {
   callbacks: 1398838,
   recordings: 1398839,
   documents: 1398840,
+  emails: 1399311,
+  customers: 1399624,
+  invoices: 1399625,
 } as const
+
+export const STU25_WORKSPACE_ID = 267280
 
 export const BASEROW_APP_URL =
   'https://baserow.io/database/902376/table/1398836/2830662'

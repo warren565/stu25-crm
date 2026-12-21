@@ -5,6 +5,10 @@ import { TabBar } from './components/TabBar'
 import { EmailView } from './views/EmailView'
 import { TextsView } from './views/TextsView'
 import { PaymentsView } from './views/PaymentsView'
+import { CustomersView } from './views/CustomersView'
+import { InvoicesView } from './views/InvoicesView'
+import { isDueWithinDays, parseCustomers, type CustomerItem } from './lib/customers'
+import { effectiveInvoiceStatus, parseInvoices } from './lib/invoices'
 import {
   EMAIL_STATE_EVENT,
   fetchEmails,
@@ -170,6 +174,7 @@ export default function App() {
   const [textVersion, setTextVersion] = useState(0)
   // Text buttons anywhere in the CRM open the in-app Texts thread/composer (never the phone's Messages app).
   const [textTarget, setTextTarget] = useState<TextTarget | null>(null)
+  const [invoicePrefillCustomer, setInvoicePrefillCustomer] = useState<CustomerItem | null>(null)
   const [emailVersion, setEmailVersion] = useState(0)
   // Calls inbox: ids of inbound calls Warren marked "Heard" (localStorage only, never Baserow).
   const [heardCalls, setHeardCalls] = useState<number[]>(readHeardCalls)
@@ -1295,6 +1300,50 @@ export default function App() {
     return emailItems.filter((item) => !isReadEmail(item, state)).length
   }, [emailItems, emailVersion])
 
+  const customerItems = useMemo(() => parseCustomers(data.customers ?? []), [data.customers])
+  const invoiceItems = useMemo(() => parseInvoices(data.invoices ?? []), [data.invoices])
+
+  const activeCustomersCount = useMemo(
+    () => customerItems.filter((c) => c.status === 'Active').length,
+    [customerItems],
+  )
+
+  const invoicesAttention = useMemo(() => {
+    const sentOrOverdue = invoiceItems.filter((inv) => {
+      const st = effectiveInvoiceStatus(inv)
+      return st === 'Sent' || st === 'Overdue'
+    }).length
+    const dueSoonCustomers = customerItems.filter(
+      (c) => c.status === 'Active' && isDueWithinDays(c.nextDueDate, 7),
+    ).length
+    return sentOrOverdue + dueSoonCustomers
+  }, [invoiceItems, customerItems])
+
+  function upsertCustomerLocal(row: BaserowRow) {
+    setData((current) => {
+      const exists = current.customers.some((r) => r.id === row.id)
+      const customers = exists
+        ? current.customers.map((r) => (r.id === row.id ? row : r))
+        : [row, ...current.customers]
+      return { ...current, customers }
+    })
+  }
+
+  function upsertInvoiceLocal(row: BaserowRow) {
+    setData((current) => {
+      const exists = current.invoices.some((r) => r.id === row.id)
+      const invoices = exists
+        ? current.invoices.map((r) => (r.id === row.id ? row : r))
+        : [row, ...current.invoices]
+      return { ...current, invoices }
+    })
+  }
+
+  function openInvoiceForCustomer(customer: CustomerItem) {
+    setInvoicePrefillCustomer(customer)
+    setTab('invoices')
+  }
+
   // Counts always exclude Test rows and ignored bookings, regardless of the Hide Test Rows toggle.
   const realCounts = useMemo<Partial<Record<TabId, number>>>(
     () => ({
@@ -1311,8 +1360,9 @@ export default function App() {
         countTestRows(data.documents.filter((row) => !isIgnoredSignWell(row, ignoredSignWell))),
       leads: data.leads.filter((row) => !isBadLead(row, badLeads)).length,
       contacts: contactList.length,
+      customers: activeCustomersCount,
     }),
-    [data, activeData, contactList.length, unheardRecordings, ignoredSignWell, badLeads],
+    [data, activeData, contactList.length, unheardRecordings, ignoredSignWell, badLeads, activeCustomersCount],
   )
 
   // SignWell agreements still waiting on a signature; respects the Hide Test Rows toggle.
@@ -1398,7 +1448,7 @@ export default function App() {
         }}
         onDisconnect={disconnect}
       />
-      <TabBar active={tab} onChange={setTab} counts={realCounts} signwellPending={signwellPending} emailUnread={emailUnread} textsUnread={textsUnread} />
+      <TabBar active={tab} onChange={setTab} counts={realCounts} signwellPending={signwellPending} emailUnread={emailUnread} textsUnread={textsUnread} invoicesAttention={invoicesAttention} />
 
       <main className="safe-bottom mx-auto w-full max-w-6xl px-4 py-4">
         {demo ? (
@@ -1511,6 +1561,32 @@ export default function App() {
             testPhones={testPhones}
             onEditContact={editContactFromTexts}
             onQueued={() => {
+              queuedAt.current = Date.now()
+              setOutboxBump((v) => v + 1)
+            }}
+          />
+        ) : null}
+        {tab === 'customers' ? (
+          <CustomersView
+            token={token}
+            demo={demo}
+            customers={customerItems}
+            contacts={contactList}
+            onUpsertLocal={upsertCustomerLocal}
+            onSendInvoice={openInvoiceForCustomer}
+          />
+        ) : null}
+        {tab === 'invoices' ? (
+          <InvoicesView
+            token={token}
+            demo={demo}
+            customers={customerItems}
+            invoices={invoiceItems}
+            prefillCustomer={invoicePrefillCustomer}
+            onPrefillHandled={() => setInvoicePrefillCustomer(null)}
+            onUpsertInvoiceLocal={upsertInvoiceLocal}
+            onUpsertCustomerLocal={upsertCustomerLocal}
+            onQueuedEmail={() => {
               queuedAt.current = Date.now()
               setOutboxBump((v) => v + 1)
             }}
