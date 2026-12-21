@@ -300,3 +300,82 @@ function toView(c: Campaign, calls: BaserowRow[], auto: boolean, bookings: Baser
 export function newCampaignId(): string {
   return 'local:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
 }
+
+// ---------------------------------------------------------------------------
+// Call buckets for large campaigns (Prospects / Interested / All)
+// ---------------------------------------------------------------------------
+
+export type CallBucket = 'prospect' | 'interested' | 'other'
+/** Manual override Warren taps on a call row. */
+export type CallTag = 'prospect' | 'interested' | 'none'
+export type CallTags = Record<string, CallTag>
+
+export const CALL_TAGS_KEY = 'stu25_campaign_call_tags_v1'
+
+export function readCallTags(): CallTags {
+  try {
+    const raw = window.localStorage.getItem(CALL_TAGS_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const out: CallTags = {}
+    for (const [k, v] of Object.entries(parsed ?? {})) {
+      if (v === 'prospect' || v === 'interested' || v === 'none') out[k] = v
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+export function writeCallTags(tags: CallTags) {
+  try {
+    window.localStorage.setItem(CALL_TAGS_KEY, JSON.stringify(tags))
+  } catch {
+    // Storage may be unavailable (private mode); keep in-memory state.
+  }
+}
+
+/** Raw `outcome=` value from the notes, else the Status field (lower-cased, underscores -> spaces). */
+export function callOutcomeText(row: BaserowRow): string {
+  const notes = field(row, 'Summary', 'summary', 'Notes', 'notes')
+  const m = notes.match(/outcome\s*=\s*([^;|\n]+)/i)
+  const status = field(row, 'Status', 'status')
+  return ((m ? m[1] : '') + ' ' + status).toLowerCase().replace(/[_-]/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+const PROSPECT_OUTCOME_RE =
+  /\b(booked|booking|bookings|callback|prospect|prospects|converted|meeting|meetings|scheduled|appointment|appointments|hot)\b/
+const INTERESTED_OUTCOME_RE = /\b(interested|warm|follow up|followup|send link|send info|curious|call back|maybe)\b/
+const NEGATIVE_OUTCOME_RE = /\b(not interested|no interest|uninterested|not a prospect)\b/
+
+/** Phone numbers (last 10 digits) of non-ignored CRM bookings, excluding Warren's test line. */
+export function bookingPhoneSet(bookings: BaserowRow[]): Set<string> {
+  const set = new Set<string>()
+  for (const b of bookings) {
+    if (hasIgnoredStatus(b)) continue
+    const p = rowPhone10(b)
+    if (p && !isTestPhone(p)) set.add(p)
+  }
+  return set
+}
+
+/** Automatic bucket from outcome + booking match (before any manual tag). */
+export function autoCallBucket(row: BaserowRow, bookingPhones: Set<string>): CallBucket {
+  const outcome = callOutcomeText(row)
+  const phone = rowPhone10(row)
+  if (PROSPECT_OUTCOME_RE.test(outcome) || (phone && bookingPhones.has(phone))) return 'prospect'
+  if (NEGATIVE_OUTCOME_RE.test(outcome)) return 'other'
+  if (INTERESTED_OUTCOME_RE.test(outcome)) return 'interested'
+  return 'other'
+}
+
+export function effectiveCallBucket(row: BaserowRow, bookingPhones: Set<string>, tags: CallTags): CallBucket {
+  const tag = tags[String(row.id)]
+  if (tag === 'prospect' || tag === 'interested') return tag
+  if (tag === 'none') return 'other'
+  return autoCallBucket(row, bookingPhones)
+}
+
+export function callPhone10(row: BaserowRow): string {
+  return rowPhone10(row)
+}

@@ -14,6 +14,15 @@ import {
   type CampaignStatus,
   type CampaignView,
   type CampaignsLocalState,
+  CALL_TAGS_KEY,
+  bookingPhoneSet,
+  callOutcomeText,
+  effectiveCallBucket,
+  readCallTags,
+  writeCallTags,
+  type CallBucket,
+  type CallTag,
+  type CallTags,
 } from '../lib/campaigns'
 import type { BaserowRow } from '../types'
 import { contactNameFor, rowPhone, type ContactMap } from '../lib/contacts'
@@ -269,7 +278,37 @@ function toInt(value: string): number {
   return Number.isFinite(n) && n > 0 ? n : 0
 }
 
-function OutboundCallCard({ row, contacts }: { row: BaserowRow; contacts: ContactMap }) {
+
+const PAGE_SIZE = 25
+
+type CallFilter = 'prospects' | 'interested' | 'all'
+
+type TaggedCall = { row: BaserowRow; bucket: CallBucket; manual: boolean }
+
+function BucketPill({ bucket, manual }: { bucket: CallBucket; manual: boolean }) {
+  if (bucket === 'other') return null
+  const tone =
+    bucket === 'prospect'
+      ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+      : 'border-amber-400/60 bg-amber-400/15 text-amber-200'
+  return (
+    <span className={'inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ' + tone}>
+      {bucket === 'prospect' ? '★ Prospect' : '◆ Interested'}
+      {manual ? ' · you' : ''}
+    </span>
+  )
+}
+
+function OutboundCallCard({
+  call,
+  contacts,
+  onTag,
+}: {
+  call: TaggedCall
+  contacts: ContactMap
+  onTag: (rowId: number, tag: CallTag | null) => void
+}) {
+  const { row, bucket, manual } = call
   const source = recordingSource(row)
   const notes = parseCallNotes(field(row, 'Summary', 'summary', 'Notes', 'notes'))
   const status = notes.outcome || field(row, 'Status', 'status')
@@ -282,6 +321,9 @@ function OutboundCallCard({ row, contacts }: { row: BaserowRow; contacts: Contac
     const phone = formatPhoneDisplay(field(row, 'Phone', 'phone', 'Caller_Phone', 'caller_phone'))
     title = phone ? 'Outbound Call — ' + phone : 'Outbound Call'
   }
+  const tagBtn = (active: boolean, tone: string) =>
+    'min-h-10 flex-1 rounded-xl border px-2 text-xs font-semibold ' +
+    (active ? tone : 'border-zinc-700 bg-zinc-900 text-zinc-300')
   return (
     <div className="rounded-2xl border border-zinc-800 bg-zinc-950/50 p-3">
       <div className="flex items-start justify-between gap-3">
@@ -291,14 +333,72 @@ function OutboundCallCard({ row, contacts }: { row: BaserowRow; contacts: Contac
           <p className="text-xs text-zinc-500">{formatTimestamp(field(row, 'Timestamp', 'timestamp', 'Recorded_At', 'recorded_at'))}</p>
         </div>
         <div className="flex flex-col items-end gap-1">
+          <BucketPill bucket={bucket} manual={manual} />
           {status ? <StatusBadge value={status} /> : null}
           {isTestRow(row) ? <TestBadge /> : null}
         </div>
       </div>
       {notes.summary ? <p className="mt-2 text-sm leading-6 text-zinc-200">{notes.summary}</p> : null}
       <RecordingRowActions row={row} source={source} />
+      <div className="mt-2 flex gap-2" aria-label="Tag this call">
+        <button
+          type="button"
+          aria-pressed={bucket === 'prospect'}
+          onClick={() => onTag(row.id, bucket === 'prospect' && manual ? null : bucket === 'prospect' ? 'none' : 'prospect')}
+          className={tagBtn(bucket === 'prospect', 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200')}
+        >
+          ★ Prospect
+        </button>
+        <button
+          type="button"
+          aria-pressed={bucket === 'interested'}
+          onClick={() => onTag(row.id, bucket === 'interested' && manual ? null : bucket === 'interested' ? 'none' : 'interested')}
+          className={tagBtn(bucket === 'interested', 'border-amber-400/60 bg-amber-400/15 text-amber-200')}
+        >
+          ◆ Interested
+        </button>
+        {manual ? (
+          <button
+            type="button"
+            onClick={() => onTag(row.id, null)}
+            className="min-h-10 rounded-xl border border-zinc-700 px-3 text-xs font-semibold text-zinc-400"
+          >
+            Auto
+          </button>
+        ) : null}
+      </div>
     </div>
   )
+}
+
+function HeaderCount({ label, value, tone }: { label: string; value: number; tone: string }) {
+  return (
+    <div className={'rounded-xl border px-2 py-1.5 text-center ' + tone}>
+      <p className="text-base font-bold">{value}</p>
+      <p className="text-[10px] font-semibold uppercase tracking-wide opacity-80">{label}</p>
+    </div>
+  )
+}
+
+function searchText(row: BaserowRow, contacts: ContactMap): string {
+  const notes = parseCallNotes(field(row, 'Summary', 'summary', 'Notes', 'notes'))
+  const phone = rowPhone(row)
+  return [
+    field(row, 'Business_Name', 'business_name'),
+    contactNameFor(contacts, phone),
+    notes.caller,
+    phone,
+    phone.replace(/\D/g, ''),
+    formatPhoneDisplay(phone),
+    notes.outcome,
+    field(row, 'Status', 'status'),
+    callOutcomeText(row),
+    notes.summary,
+    field(row, 'Summary', 'summary', 'Notes', 'notes'),
+    field(row, 'Agent', 'agent'),
+  ]
+    .join(' ')
+    .toLowerCase()
 }
 
 function CampaignCard({
@@ -307,57 +407,135 @@ function CampaignCard({
   onToggle,
   onEdit,
   contacts,
+  bookingPhones,
+  tags,
+  onTag,
 }: {
   campaign: CampaignView
   open: boolean
   onToggle: () => void
   onEdit: () => void
   contacts: ContactMap
+  bookingPhones: Set<string>
+  tags: CallTags
+  onTag: (rowId: number, tag: CallTag | null) => void
 }) {
+  const [filter, setFilter] = useState<CallFilter>('prospects')
+  const [query, setQuery] = useState('')
+  const [visible, setVisible] = useState(PAGE_SIZE)
   const target = campaign.targetCalls || campaign.callsMade
+
+  const tagged = useMemo<TaggedCall[]>(
+    () =>
+      campaign.calls.map((row) => ({
+        row,
+        bucket: effectiveCallBucket(row, bookingPhones, tags),
+        manual: Boolean(tags[String(row.id)]),
+      })),
+    [campaign.calls, bookingPhones, tags],
+  )
+  const counts = useMemo(() => {
+    let prospects = 0
+    let interested = 0
+    for (const c of tagged) {
+      if (c.bucket === 'prospect') prospects += 1
+      else if (c.bucket === 'interested') interested += 1
+    }
+    return { prospects, interested, all: tagged.length }
+  }, [tagged])
+
+  const q = query.trim().toLowerCase()
+  const qDigits = q.replace(/\D/g, '')
+  const filtered = useMemo(() => {
+    return tagged.filter((c) => {
+      if (filter === 'prospects' && c.bucket !== 'prospect') return false
+      if (filter === 'interested' && c.bucket !== 'interested') return false
+      if (!q) return true
+      const text = searchText(c.row, contacts)
+      if (text.includes(q)) return true
+      return qDigits.length >= 3 && text.replace(/\D/g, '').includes(qDigits)
+    })
+  }, [tagged, filter, q, qDigits, contacts])
+
+  function pickFilter(next: CallFilter) {
+    setFilter(next)
+    setVisible(PAGE_SIZE)
+  }
+
+  const page = filtered.slice(0, visible)
+  const left = filtered.length - page.length
+  const filterLabel = filter === 'prospects' ? 'prospect' : filter === 'interested' ? 'interested' : ''
+
+  const pill = (id: CallFilter, label: string, count: number, activeTone: string) => (
+    <button
+      key={id}
+      type="button"
+      aria-pressed={filter === id}
+      onClick={() => pickFilter(id)}
+      className={
+        'min-h-11 flex-1 whitespace-nowrap rounded-full border px-2 text-sm font-semibold ' +
+        (filter === id ? activeTone : 'border-zinc-700 bg-zinc-900 text-zinc-300')
+      }
+    >
+      {label} ({count})
+    </button>
+  )
+
   return (
     <Card>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-base font-semibold text-white">{campaign.name}</p>
-          <p className="text-xs text-zinc-500">
-            {formatCampaignDate(campaign.date)}
-            {campaign.endDate && campaign.endDate !== campaign.date ? ' – ' + formatCampaignDate(campaign.endDate) : ''}
-            {campaign.auto ? ' · Auto-grouped by agent + date' : ''}
-          </p>
+      <button type="button" onClick={onToggle} aria-expanded={open} className="block w-full text-left">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-base font-semibold text-white">{campaign.name}</p>
+            <p className="text-xs text-zinc-500">
+              {formatCampaignDate(campaign.date)}
+              {campaign.endDate && campaign.endDate !== campaign.date ? ' – ' + formatCampaignDate(campaign.endDate) : ''}
+              {campaign.auto ? ' · Auto-grouped by agent + date' : ''}
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-col items-end gap-1">
+            <CampaignStatusPill status={campaign.status} />
+            <AgentBadge agent={campaign.agent} />
+          </div>
         </div>
-        <div className="flex shrink-0 flex-col items-end gap-1">
-          <CampaignStatusPill status={campaign.status} />
-          <AgentBadge agent={campaign.agent} />
-        </div>
-      </div>
 
-      <div className="mt-3 grid grid-cols-4 gap-2">
-        <Metric label="Calls / Target" value={campaign.callsMade + ' / ' + target} />
-        <Metric label="Playable" value={campaign.playable} />
-        <Metric label="Leads" value={campaign.leads} />
-        <Metric label="Bookings" value={campaign.bookings} />
-      </div>
-
-      <div className="mt-3 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3">
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Overall Campaign Summary</p>
-          <button
-            type="button"
-            onClick={onEdit}
-            className="min-h-9 rounded-lg border border-zinc-700 px-3 text-xs font-semibold text-zinc-200"
-          >
-            Edit
-          </button>
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          <HeaderCount label="Prospects" value={counts.prospects} tone="border-emerald-500/30 bg-emerald-500/10 text-emerald-200" />
+          <HeaderCount label="Interested" value={counts.interested} tone="border-amber-400/30 bg-amber-400/10 text-amber-200" />
+          <HeaderCount label="Total Calls" value={counts.all} tone="border-zinc-700 bg-zinc-950/60 text-white" />
         </div>
-        <p className={'mt-1 text-sm leading-6 ' + (campaign.summary ? 'text-zinc-100' : 'text-zinc-500')}>
-          {campaign.summary ||
-            (campaign.status === 'Completed'
-              ? 'No summary yet. Tap Edit to add the campaign takeaway.'
-              : 'Summary is added when the campaign is completed.')}
-        </p>
-        {campaign.notes ? <p className="mt-2 text-xs leading-5 text-zinc-400">Notes: {campaign.notes}</p> : null}
-      </div>
+      </button>
+
+      {open ? (
+        <>
+          <div className="mt-3 grid grid-cols-4 gap-2">
+            <Metric label="Calls / Target" value={campaign.callsMade + ' / ' + target} />
+            <Metric label="Playable" value={campaign.playable} />
+            <Metric label="Leads" value={campaign.leads} />
+            <Metric label="Bookings" value={campaign.bookings} />
+          </div>
+
+          <div className="mt-3 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Overall Campaign Summary</p>
+              <button
+                type="button"
+                onClick={onEdit}
+                className="min-h-9 rounded-lg border border-zinc-700 px-3 text-xs font-semibold text-zinc-200"
+              >
+                Edit
+              </button>
+            </div>
+            <p className={'mt-1 text-sm leading-6 ' + (campaign.summary ? 'text-zinc-100' : 'text-zinc-500')}>
+              {campaign.summary ||
+                (campaign.status === 'Completed'
+                  ? 'No summary yet. Tap Edit to add the campaign takeaway.'
+                  : 'Summary is added when the campaign is completed.')}
+            </p>
+            {campaign.notes ? <p className="mt-2 text-xs leading-5 text-zinc-400">Notes: {campaign.notes}</p> : null}
+          </div>
+        </>
+      ) : null}
 
       <button
         type="button"
@@ -366,7 +544,7 @@ function CampaignCard({
         className="mt-3 flex min-h-11 w-full items-center justify-between rounded-xl border border-zinc-700 bg-zinc-900 px-3 text-sm font-semibold text-zinc-200"
       >
         <span>
-          {open ? 'Hide' : 'Show'} {campaign.callsMade} outbound call{campaign.callsMade === 1 ? '' : 's'}
+          {open ? 'Hide' : 'Show'} calls · {counts.prospects} prospect{counts.prospects === 1 ? '' : 's'} · {counts.interested} interested
           {campaign.testCalls > 0 ? ' (' + campaign.testCalls + ' test)' : ''}
         </span>
         <span aria-hidden="true">{open ? '\u25b2' : '\u25bc'}</span>
@@ -380,9 +558,94 @@ function CampaignCard({
           </p>
         ) : (
           <div className="mt-3 space-y-2">
-            {campaign.calls.map((row) => (
-              <OutboundCallCard key={row.id} row={row} contacts={contacts} />
-            ))}
+            <div className="flex gap-1.5" role="group" aria-label="Filter campaign calls">
+              {pill('prospects', 'Prospects', counts.prospects, 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200')}
+              {pill('interested', 'Interested', counts.interested, 'border-amber-400/60 bg-amber-400/15 text-amber-200')}
+              {pill('all', 'All', counts.all, 'border-sky-400/60 bg-sky-500/20 text-sky-200')}
+            </div>
+
+            <input
+              type="search"
+              inputMode="search"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value)
+                setVisible(PAGE_SIZE)
+              }}
+              placeholder={'Search ' + (filter === 'all' ? 'all calls' : filter) + ' by name, phone, outcome…'}
+              aria-label="Search calls in this campaign"
+              className="min-h-11 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-base text-zinc-100 outline-none ring-emerald-400/40 placeholder:text-zinc-500 focus:ring-2 sm:text-sm"
+            />
+
+            {filtered.length === 0 ? (
+              q ? (
+                <p className="rounded-xl border border-zinc-800 bg-zinc-950/60 px-3 py-3 text-sm text-zinc-400">
+                  No {filterLabel ? filterLabel + ' ' : ''}calls match “{query.trim()}”.
+                  {filter !== 'all' ? (
+                    <button type="button" onClick={() => pickFilter('all')} className="ml-1 font-semibold text-sky-300 underline">
+                      Search all {counts.all}
+                    </button>
+                  ) : null}
+                </p>
+              ) : filter !== 'all' ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950/60 px-3 py-2">
+                  <p className="text-sm text-zinc-400">
+                    {filter === 'prospects'
+                      ? counts.interested > 0
+                        ? 'No prospects yet · ' + counts.interested + ' interested'
+                        : 'No prospects or interested calls yet'
+                      : 'No interested calls yet'}
+                  </p>
+                  <div className="flex gap-2">
+                    {filter === 'prospects' && counts.interested > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => pickFilter('interested')}
+                        className="min-h-10 rounded-xl border border-amber-400/50 bg-amber-400/10 px-3 text-sm font-semibold text-amber-200"
+                      >
+                        Interested ({counts.interested})
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => pickFilter('all')}
+                      className="min-h-10 rounded-xl border border-sky-400/50 bg-sky-500/15 px-3 text-sm font-semibold text-sky-200"
+                    >
+                      View all {counts.all} calls
+                    </button>
+                  </div>
+                </div>
+              ) : null
+            ) : (
+              <>
+                <p className="text-xs text-zinc-500">
+                  Showing {page.length} of {filtered.length}
+                  {filterLabel ? ' ' + filterLabel : ''} call{filtered.length === 1 ? '' : 's'}
+                  {q ? ' matching “' + query.trim() + '”' : ''}
+                </p>
+                {page.map((c) => (
+                  <OutboundCallCard key={c.row.id} call={c} contacts={contacts} onTag={onTag} />
+                ))}
+                {left > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setVisible((v) => v + PAGE_SIZE)}
+                    className="min-h-12 w-full rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-4 text-sm font-semibold text-emerald-200"
+                  >
+                    Load {Math.min(PAGE_SIZE, left)} more ({left} left)
+                  </button>
+                ) : null}
+                {visible > PAGE_SIZE ? (
+                  <button
+                    type="button"
+                    onClick={() => setVisible(PAGE_SIZE)}
+                    className="min-h-10 w-full text-xs font-semibold text-zinc-400 underline"
+                  >
+                    Show top {PAGE_SIZE}
+                  </button>
+                ) : null}
+              </>
+            )}
           </div>
         )
       ) : null}
@@ -392,6 +655,7 @@ function CampaignCard({
 
 export function CampaignsView({ recordings, bookings, hideTest = false, contacts = {} }: Props) {
   const [state, setState] = useState<CampaignsLocalState>(readCampaignsState)
+  const [tags, setTags] = useState<CallTags>(readCallTags)
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<CampaignView | null>(null)
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({})
@@ -400,6 +664,7 @@ export function CampaignsView({ recordings, bookings, hideTest = false, contacts
   useEffect(() => {
     function onStorage(e: StorageEvent) {
       if (e.key === 'stu25_campaigns_v1') setState(readCampaignsState())
+      if (e.key === CALL_TAGS_KEY) setTags(readCallTags())
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
@@ -410,12 +675,24 @@ export function CampaignsView({ recordings, bookings, hideTest = false, contacts
     writeCampaignsState(next)
   }
 
+  function onTag(rowId: number, tag: CallTag | null) {
+    setTags((prev) => {
+      const next = { ...prev }
+      if (tag === null) delete next[String(rowId)]
+      else next[String(rowId)] = tag
+      writeCallTags(next)
+      return next
+    })
+  }
+
   const { campaigns, outbound } = useMemo(
     () => buildCampaigns({ recordings, bookings, hideTest, state }),
     [recordings, bookings, hideTest, state],
   )
+  const bookingPhones = useMemo(() => bookingPhoneSet(bookings), [bookings])
 
   const shown = campaigns.filter((c) => agentFilter === 'all' || c.agent === agentFilter)
+  // Older campaigns stay collapsed by default; only the newest campaign with calls opens.
   const latestId = campaigns.find((c) => c.callsMade > 0)?.id
 
   const kpis = {
@@ -469,7 +746,9 @@ export function CampaignsView({ recordings, bookings, hideTest = false, contacts
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold text-white">Campaigns — Managed by War</h2>
-          <p className="text-sm text-zinc-400">Outbound campaigns you delegate, with every recorded call and the results.</p>
+          <p className="text-sm text-zinc-400">
+            Outbound campaigns you delegate. Each campaign opens on its prospects; tap Interested or All to see more.
+          </p>
         </div>
         <button
           type="button"
@@ -521,6 +800,9 @@ export function CampaignsView({ recordings, bookings, hideTest = false, contacts
               onToggle={() => setOpenIds((prev) => ({ ...prev, [c.id]: !(prev[c.id] ?? c.id === latestId) }))}
               onEdit={() => setEditing(c)}
               contacts={contacts}
+              bookingPhones={bookingPhones}
+              tags={tags}
+              onTag={onTag}
             />
           ))}
         </div>
