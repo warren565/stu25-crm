@@ -1,4 +1,5 @@
 import snapshotJson from '../data/billsSnapshot.json'
+import { GEMINI_VERIFIED_AT } from './geminiBurn'
 
 export type BillCategory = 'api' | 'resets' | 'tools'
 
@@ -28,6 +29,12 @@ export type BillItem = {
   monthly?: number | null
   checkedLabel?: string
   custom?: boolean
+  /** Gemini: time of the verified GCP balance this entry reflects. */
+  verifiedAt?: string
+  prepaidAdded?: number
+  prepaidUsed?: number
+  topups?: { amount: number; date: string }[]
+  autoReload?: boolean
 }
 
 export type BillsSnapshot = {
@@ -45,6 +52,10 @@ export type BillsLocalState = {
   edits: Record<string, BillEdit>
   added: BillItem[]
   deleted: string[]
+  /** When each edit was saved (ISO). Missing = saved before edit times were recorded. */
+  editedAt?: Record<string, string>
+  /** Versioned one-time migrations already applied on this browser. */
+  migrations?: string[]
 }
 
 export const BILLS_KEY = 'stu25_bills_v1'
@@ -58,16 +69,48 @@ export const CATEGORY_LABELS: Record<BillCategory, string> = {
 
 const EMPTY_STATE: BillsLocalState = { edits: {}, added: [], deleted: [] }
 
+/**
+ * One-time migration (Dec 22, 2026): the Gemini API entry was corrected to the verified
+ * GCP prepaid balance of $15.65 (checked Dec 22, 2026 8:03 AM PT). A Gemini edit saved on
+ * this browser before that check (no recorded edit time, or an earlier one) is stale and
+ * is dropped so the verified value shows. Edits saved after the check are kept.
+ */
+export const GEMINI_BALANCE_MIGRATION = 'gemini_verified_2026-12-22T08:03'
+
+function migrateGeminiBalance(state: BillsLocalState): { state: BillsLocalState; changed: boolean } {
+  const done = state.migrations ?? []
+  if (done.includes(GEMINI_BALANCE_MIGRATION)) return { state, changed: false }
+  const next: BillsLocalState = { ...state, edits: { ...state.edits }, migrations: [...done, GEMINI_BALANCE_MIGRATION] }
+  const edit = state.edits.gemini
+  if (edit) {
+    const at = state.editedAt?.gemini ? new Date(state.editedAt.gemini).getTime() : NaN
+    const stale = !Number.isFinite(at) || at < new Date(GEMINI_VERIFIED_AT).getTime()
+    if (stale) {
+      delete next.edits.gemini
+      if (state.editedAt) {
+        next.editedAt = { ...state.editedAt }
+        delete next.editedAt.gemini
+      }
+    }
+  }
+  return { state: next, changed: true }
+}
+
 export function readBillsState(): BillsLocalState {
   try {
     const raw = localStorage.getItem(BILLS_KEY)
     if (!raw) return EMPTY_STATE
     const parsed = JSON.parse(raw) as Partial<BillsLocalState>
-    return {
+    const state: BillsLocalState = {
       edits: parsed.edits && typeof parsed.edits === 'object' ? parsed.edits : {},
       added: Array.isArray(parsed.added) ? parsed.added : [],
       deleted: Array.isArray(parsed.deleted) ? parsed.deleted : [],
     }
+    if (parsed.editedAt && typeof parsed.editedAt === 'object') state.editedAt = parsed.editedAt
+    if (Array.isArray(parsed.migrations)) state.migrations = parsed.migrations.filter((m) => typeof m === 'string')
+    const migrated = migrateGeminiBalance(state)
+    if (migrated.changed) writeBillsState(migrated.state)
+    return migrated.state
   } catch {
     return EMPTY_STATE
   }
@@ -97,7 +140,7 @@ export function mergeBills(snapshot: BillsSnapshot, state: BillsLocalState): Mer
       const merged: MergedBill = { ...item, ...edit, edited: true }
       // A local date edit replaces any pre-formatted snapshot date text.
       if ('date' in edit) merged.dateText = undefined
-      if ('amount' in edit && item.amountLabel === 'Prepaid added') merged.amountLabel = 'Remaining'
+      if ('amount' in edit && (item.amountLabel === 'Prepaid added' || item.amountLabel === 'Remaining balance')) merged.amountLabel = 'Remaining'
       if (!merged.needsEdit || (merged.date && merged.status && !/tap Edit/i.test(merged.status))) {
         if ('date' in edit || 'status' in edit) merged.needsEdit = false
       }

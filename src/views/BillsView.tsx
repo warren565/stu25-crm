@@ -17,6 +17,9 @@ import {
 } from '../lib/bills'
 import {
   GEMINI_BURN_NOTE,
+  GEMINI_PREPAID_ADDED,
+  GEMINI_PREPAID_USED,
+  GEMINI_VERIFIED_LABEL,
   GEMINI_RATE_PER_MINUTE,
   computeGeminiUsage,
   formatSinceLabel,
@@ -68,7 +71,7 @@ function GeminiBurnPanel({ usage }: { usage: GeminiUsage }) {
       <p className={'text-2xl font-bold ' + tone.text}>
         {formatUsd2(usage.estimatedRemaining)}{' '}
         <span className="text-sm font-semibold text-zinc-400">
-          of {formatUsd2(usage.baselineAmount)} {usage.recalibrated ? 'recalibrated' : 'prepaid'}
+          of {formatUsd2(usage.baselineAmount)} {usage.recalibrated ? 'recalibrated' : 'verified ' + GEMINI_VERIFIED_LABEL}
         </span>
       </p>
       <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-zinc-800" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label="Gemini prepaid remaining">
@@ -81,7 +84,7 @@ function GeminiBurnPanel({ usage }: { usage: GeminiUsage }) {
       {agents ? <p className="mt-0.5 text-[11px] text-zinc-400">{agents}</p> : null}
       <p className="mt-1 text-[11px] leading-snug text-zinc-500">
         {GEMINI_BURN_NOTE}. Rate: gemini-live-duplex-1 audio session {formatUsd2(GEMINI_RATE_PER_MINUTE)}/min (Google pricing);
-        counts War &amp; Michelle since the paid key was saved, plus Kelly once Kelly moved to the paid key. Thinking tokens are extra.
+        counts War, Michelle &amp; Kelly calls recorded after the balance check (earlier usage is already in the verified balance). Thinking tokens are extra.
       </p>
     </div>
   )
@@ -115,7 +118,7 @@ function BillCard({ item, onEdit, geminiUsage }: { item: MergedBill; onEdit: () 
       <div className="mt-3 grid grid-cols-2 gap-3">
         {showAmount ? (
           <div>
-            <p className="text-[11px] uppercase tracking-wide text-zinc-500">{geminiUsage ? 'Baseline balance' : item.amountLabel || 'Amount'}</p>
+            <p className="text-[11px] uppercase tracking-wide text-zinc-500">{geminiUsage ? (geminiUsage.recalibrated ? 'Recalibrated balance' : item.edited ? 'Edited balance' : 'Verified balance') : item.amountLabel || 'Amount'}</p>
             <p className="text-lg font-semibold text-white">{item.amount == null ? '—' : formatMoney(item.amount, item.currency)}</p>
           </div>
         ) : null}
@@ -372,7 +375,7 @@ export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
       // Keep the snapshot's precise datetime if the date wasn't changed.
       if (original && draft.date === dateInputValue(original.date)) edit.date = original.date ?? ''
       if (edit.name === undefined && original) edit.name = original.name
-      save({ ...state, edits: { ...state.edits, [id]: edit } })
+      save({ ...state, edits: { ...state.edits, [id]: edit }, editedAt: { ...(state.editedAt ?? {}), [id]: new Date().toISOString() } })
       if (id === 'gemini' && amount != null) {
         const before = gemini?.amount ?? null
         if (before == null || Math.abs(before - amount) > 1e-9) {
@@ -450,7 +453,7 @@ export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
           sub={twilio?.edited ? 'Edited on this phone' : twilio?.checkedLabel ? 'Live · ' + twilio.checkedLabel : ''}
         />
         <SummaryTile
-          label={hasRecordings ? 'Gemini est. remaining' : 'Gemini prepaid'}
+          label={hasRecordings && geminiUsage.calls > 0 ? 'Gemini est. remaining' : 'Gemini balance'}
           value={
             hasRecordings
               ? formatUsd2(geminiUsage.estimatedRemaining)
@@ -459,11 +462,13 @@ export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
                 : formatMoney(gemini.amount, gemini.currency)
           }
           sub={
-            hasRecordings
-              ? 'of ' + formatUsd2(geminiUsage.baselineAmount) + ' · ' + geminiUsage.minutes.toFixed(1) + ' min · ~' + formatUsd2(geminiUsage.estimatedSpend) + ' est. burn'
-              : gemini?.amountLabel === 'Remaining'
-                ? 'Remaining (edited)'
-                : '$5.00 added Dec 21 · remaining not in email'
+            hasRecordings && geminiUsage.calls > 0
+              ? 'of ' + formatUsd2(geminiUsage.baselineAmount) + ' · ' + geminiUsage.minutes.toFixed(1) + ' min since ' + formatSinceLabel(geminiUsage.sinceMs) + ' · ~' + formatUsd2(geminiUsage.estimatedSpend) + ' est. burn'
+              : geminiUsage.recalibrated
+                ? 'Recalibrated on this phone · ' + formatUsd2(geminiUsage.baselineAmount)
+                : gemini?.edited
+                  ? 'Edited on this phone'
+                  : 'Verified ' + GEMINI_VERIFIED_LABEL + ' · ' + formatUsd2(GEMINI_PREPAID_ADDED) + ' added ($5 Dec 18 + $15 Dec 22) · ' + formatUsd2(GEMINI_PREPAID_USED) + ' used'
           }
           tone={hasRecordings && geminiUsage.estimatedRemaining < 1.5 ? 'amber' : 'default'}
         />
@@ -525,7 +530,7 @@ export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
           disabled={!hasLocalChanges(state)}
           onClick={() => {
             if (window.confirm('Reset Bills & Budget to the synced snapshot? Edits and added bills on this phone will be cleared.')) {
-              save({ edits: {}, added: [], deleted: [] })
+              save({ edits: {}, added: [], deleted: [], migrations: state.migrations })
               writeGeminiBaseline(null)
               setGeminiBaseline(null)
             }

@@ -27,16 +27,33 @@
       "category": "api",
       "kind": "prepaid",
       "plan": "Tier 1 prepaid · project openshit",
-      "amount": 5,
-      "amountLabel": "Prepaid added",
+      "amount": 15.65,
+      "amountLabel": "Remaining balance",
       "currency": "USD",
-      "dateLabel": "Added",
-      "date": "2026-12-21",
-      "status": "Remaining balance not in email/API",
-      "notes": "$5.00 prepaid added Dec 21, 2026 (project openshit). Google Cloud Billing does not expose the real-time remaining prepaid balance here, and no billing receipt was found in email. Tap Edit to enter the remaining amount from GCP Billing.",
-      "source": "Warren (added $5 prepaid Dec 21, 2026); Gmail checked for GCP receipts",
+      "dateLabel": "Verified",
+      "date": "2026-12-22",
+      "status": "Remaining $15.65 · $20.00 prepaid added · $4.35 used · Auto-reload Off",
+      "notes": "Google Cloud Billing (project openshit), checked Dec 22, 2026 8:03 AM PT: prepaid balance remaining $15.65. Top-ups: $5.00 on Dec 18, 2026 + $15.00 on Dec 22, 2026 = $20.00 total prepaid added. Used so far: $4.35. Auto-reload is Off; credits expire 1 year after purchase. Google does not expose the prepaid balance through the API key, so this is a verified snapshot; the estimate below only subtracts call usage recorded after this check. Tap Edit to enter a newer balance from GCP Billing.",
+      "source": "Google Cloud Billing prepaid balance, Dec 22, 2026 8:03 AM PT",
       "verified": true,
-      "needsEdit": false
+      "needsEdit": false,
+      "dateText": "Tue, Dec 22, 2026 · 8:03 AM PT",
+      "checkedAt": "2026-12-22T08:03:00-08:00",
+      "checkedLabel": "Dec 22, 2026 8:03 AM PT",
+      "verifiedAt": "2026-12-22T08:03:00-08:00",
+      "prepaidAdded": 20.0,
+      "prepaidUsed": 4.35,
+      "topups": [
+        {
+          "amount": 5.0,
+          "date": "2026-12-18"
+        },
+        {
+          "amount": 15.0,
+          "date": "2026-12-22"
+        }
+      ],
+      "autoReload": false
     },
     {
       "id": "grok",

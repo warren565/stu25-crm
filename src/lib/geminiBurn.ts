@@ -12,7 +12,16 @@ import { field } from './fields'
  * billed on top and are not visible in call durations. So this is an estimate.
  */
 export const GEMINI_RATE_PER_MINUTE = 0.09
-export const GEMINI_PREPAID_DEFAULT = 5
+/**
+ * Verified Google Cloud Billing prepaid balance (project openshit), Dec 22, 2026 8:03 AM PT:
+ * $15.65 remaining = $20.00 prepaid added ($5.00 Dec 18 + $15.00 Dec 22) - $4.35 used.
+ * Usage before this check is already included in the $15.65, so only calls after it are subtracted.
+ */
+export const GEMINI_PREPAID_DEFAULT = 15.65
+export const GEMINI_VERIFIED_AT = '2026-12-22T08:03:00-08:00'
+export const GEMINI_VERIFIED_LABEL = 'Dec 22, 2026 8:03 AM PT'
+export const GEMINI_PREPAID_ADDED = 20
+export const GEMINI_PREPAID_USED = 4.35
 
 /** war/.google_api_key saved (birth time) Dec 21, 2026 7:34:41 AM PT. */
 export const GEMINI_PAID_KEY_ACTIVATED_AT = '2026-12-21T07:34:41-08:00'
@@ -25,7 +34,7 @@ export const GEMINI_PAID_KEY_ACTIVATED_AT = '2026-12-21T07:34:41-08:00'
 export const KELLY_PAID_KEY_FROM = '2026-12-21T09:23:13-08:00'
 
 export const GEMINI_BURN_NOTE =
-  "Live call-duration estimate — GCP doesn't expose prepaid balance via API; tap Edit to recalibrate after checking GCP Billing or topping up"
+  "Estimate = verified GCP balance minus call usage recorded since that check — GCP doesn't expose prepaid balance via API; tap Edit to recalibrate after checking GCP Billing or topping up"
 
 export const GEMINI_BASELINE_KEY = 'stu25_gemini_baseline_v1'
 
@@ -36,13 +45,32 @@ export type GeminiBaseline = {
   amount: number
 }
 
+/**
+ * A recalibration made before the Dec 22, 2026 8:03 AM PT verified balance (or with an
+ * unreadable time) is stale: it was based on the old $5.00 prepaid figure.
+ */
+export function isStaleGeminiBaseline(baseline: GeminiBaseline | null): boolean {
+  if (!baseline) return false
+  const at = new Date(baseline.at).getTime()
+  return !Number.isFinite(at) || at < new Date(GEMINI_VERIFIED_AT).getTime()
+}
+
 export function readGeminiBaseline(): GeminiBaseline | null {
   try {
     const raw = localStorage.getItem(GEMINI_BASELINE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<GeminiBaseline>
     if (typeof parsed.at === 'string' && typeof parsed.amount === 'number' && Number.isFinite(parsed.amount)) {
-      return { at: parsed.at, amount: parsed.amount }
+      const baseline = { at: parsed.at, amount: parsed.amount }
+      if (isStaleGeminiBaseline(baseline)) {
+        try {
+          localStorage.removeItem(GEMINI_BASELINE_KEY)
+        } catch {
+          // ignore
+        }
+        return null
+      }
+      return baseline
     }
   } catch {
     // Ignore corrupt storage.
@@ -144,6 +172,7 @@ export function computeGeminiUsage(
   const baseline = options.baseline ?? null
   const baselineMs = baseline ? new Date(baseline.at).getTime() : NaN
   const recalibrated = baseline != null && Number.isFinite(baselineMs)
+  const verifiedMs = new Date(GEMINI_VERIFIED_AT).getTime()
   const baselineAmount = recalibrated
     ? baseline!.amount
     : options.snapshotAmount != null && Number.isFinite(options.snapshotAmount)
@@ -164,7 +193,8 @@ export function computeGeminiUsage(
     if (!agent) continue
     const at = parseRecordedAt(field(row, 'Recorded_At', 'recorded_at', 'Timestamp'))
     if (at == null) continue
-    const start = Math.max(activation, agent === 'Kelly' ? kellyFrom : activation, recalibrated ? baselineMs : activation)
+    // Usage before the verified balance check is already reflected in the verified $15.65.
+    const start = Math.max(activation, verifiedMs, agent === 'Kelly' ? kellyFrom : activation, recalibrated ? baselineMs : activation)
     if (at < start) continue
     const secs = parseDurationSeconds(field(row, 'Duration_Sec', 'duration_sec', 'Duration', 'duration'))
     calls += 1
@@ -172,7 +202,7 @@ export function computeGeminiUsage(
     byAgent[agent].calls += 1
     byAgent[agent].seconds += secs
   }
-  if (recalibrated) sinceMs = Math.max(activation, baselineMs)
+  sinceMs = Math.max(activation, verifiedMs, recalibrated ? baselineMs : activation)
 
   const minutes = seconds / 60
   const estimatedSpend = minutes * GEMINI_RATE_PER_MINUTE
