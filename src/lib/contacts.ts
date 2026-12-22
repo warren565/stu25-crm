@@ -1,4 +1,5 @@
 import { TEST_PHONE_LAST10, field, isTestRow } from './fields'
+import { noteContactsLocalWrite, snapshotLocalContacts } from './contactsRemote'
 import type { BaserowRow, CrmData } from '../types'
 
 export const CONTACTS_KEY = 'stu25_contacts_v1'
@@ -82,6 +83,7 @@ function readRawContacts(): Record<string, unknown> {
 }
 
 function writeRawContacts(map: Record<string, unknown>): void {
+  const before = snapshotLocalContacts()
   try {
     localStorage.setItem(CONTACTS_KEY, JSON.stringify(map))
   } catch {
@@ -92,6 +94,7 @@ function writeRawContacts(map: Record<string, unknown>): void {
   } catch {
     // Ignore.
   }
+  noteContactsLocalWrite(before, map)
 }
 
 export function saveContact(contact: Contact): ContactMap {

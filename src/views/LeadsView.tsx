@@ -43,9 +43,11 @@ type Props = {
   calledLeads?: CalledLeadState
   /** Manual Mark Answered / Voicemail / Not Answered / Return to Queue. */
   onSetLeadOutcome?: (row: BaserowRow, outcome: ManualOutcome) => void
+  /** Outcome tab to open on (e.g. when jumping from the Overview Leads Calling Review). */
+  initialCallFilter?: CallFilter
 }
 
-type CallFilter = 'to_call' | 'answered' | 'voicemail' | 'not_answered' | 'all'
+export type CallFilter = 'to_call' | 'answered' | 'voicemail' | 'not_answered' | 'all'
 
 const PAGE_SIZE = 50
 
@@ -197,6 +199,7 @@ export function LeadsView({
   callbacks = [],
   calledLeads = EMPTY_CALLED_LEADS,
   onSetLeadOutcome,
+  initialCallFilter,
 }: Props) {
   const [showBad, setShowBad] = useState(false)
   const isBad = (row: BaserowRow) => (badLeads ? isBadLead(row, badLeads) : false)
@@ -211,7 +214,7 @@ export function LeadsView({
   const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<BaserowRow | null>(null)
   // Outcome category. Default "To Call" = never called + Voicemail + Not Answered (to be re-called).
-  const [callFilter, setCallFilter] = useState<CallFilter>('to_call')
+  const [callFilter, setCallFilter] = useState<CallFilter>(initialCallFilter ?? 'to_call')
 
   const calledIndex = useMemo(
     () => buildCalledPhoneIndex(recordings, bookings, callbacks),

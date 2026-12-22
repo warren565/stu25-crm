@@ -1,5 +1,6 @@
 import { cleanToken, fetchTable } from './baserow'
 import { CONTACTS_EVENT, CONTACTS_KEY } from './contacts'
+import { noteContactsLocalWrite, snapshotLocalContacts } from './contactsRemote'
 import type { BaserowRow, CrmData } from '../types'
 
 /**
@@ -307,7 +308,9 @@ export function saveEmailContact(email: string, name: string, business: string):
     if (!exists) {
       // 'name:' prefix keeps Contacts from showing the key as a phone number.
       map['name:email:' + e] = { ...entry, phone: 'name:email:' + e, phoneRaw: '' }
+      const before = snapshotLocalContacts()
       localStorage.setItem(CONTACTS_KEY, JSON.stringify(map))
+      noteContactsLocalWrite(before, map)
     }
   } catch {
     // ignore

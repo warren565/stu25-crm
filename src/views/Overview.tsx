@@ -4,10 +4,26 @@ import { countTestRows, field, hasInstagram, hasWebsite, isTestRow, realRows } f
 import type { BaserowRow, CrmData } from '../types'
 import { CallButton, TextButton, Card, EmptyState, MapButton, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
 
+import { useMemo } from 'react'
+import {
+  buildCalledPhoneIndex,
+  leadOutcomeInfo,
+  EMPTY_CALLED_LEADS,
+  type CalledLeadState,
+} from '../lib/calledLeads'
+import { isBadLead, type BadLeadState } from '../lib/badLeads'
+import type { CallFilter } from './LeadsView'
+
+export type LeadReviewCounts = { called: number; answered: number; voicemail: number; not_answered: number }
+
 type Props = {
   data: CrmData
   hideTest: boolean
   onOpenCalendar: () => void
+  calledLeads?: CalledLeadState
+  badLeads?: BadLeadState
+  /** Jump to the Leads tab opened on this outcome bucket. */
+  onOpenLeads?: (bucket: CallFilter) => void
 }
 
 function Kpi({ label, value, testExcluded = 0 }: { label: string; value: number | string; testExcluded?: number }) {
@@ -24,7 +40,23 @@ function listRows(rows: BaserowRow[], hideTest: boolean): BaserowRow[] {
   return hideTest ? realRows(rows) : rows
 }
 
-export function Overview({ data, hideTest, onOpenCalendar }: Props) {
+export function Overview({ data, hideTest, onOpenCalendar, calledLeads = EMPTY_CALLED_LEADS, badLeads, onOpenLeads }: Props) {
+  // Same bucketing as the Leads tab (leadOutcomeInfo over the same recordings / bookings / callbacks,
+  // Bad Leads hidden like the Leads default view), so the two always match.
+  const review = useMemo<LeadReviewCounts>(() => {
+    const index = buildCalledPhoneIndex(data.recordings, data.bookings, data.callbacks)
+    const c = { called: 0, answered: 0, voicemail: 0, not_answered: 0 }
+    for (const row of data.leads) {
+      if (badLeads && isBadLead(row, badLeads)) continue
+      const o = leadOutcomeInfo(row, index, calledLeads).outcome
+      if (o === 'answered' || o === 'voicemail' || o === 'not_answered') {
+        c[o] += 1
+        c.called += 1
+      }
+    }
+    return c
+  }, [data.leads, data.recordings, data.bookings, data.callbacks, calledLeads, badLeads])
+
   const today = pacificDateKey()
   // KPIs always count real (non-Test) rows only, even when Hide Test Rows is off.
   const bookings = realRows(data.bookings)
@@ -59,6 +91,38 @@ export function Overview({ data, hideTest, onOpenCalendar }: Props) {
         <Kpi label="SignWell Documents" value={documents.length} testExcluded={testDocuments} />
         <Kpi label="Today's Appointments" value={todaysReal} testExcluded={todaysTest} />
       </div>
+
+      <Card>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-lg font-semibold text-white">Leads Calling Review</h3>
+            <p className="text-xs text-zinc-500">
+              Live from Las Vegas Leads · same Answered / Voicemail / Not Answered buckets as the Leads tab. Tap a card to open that bucket.
+            </p>
+          </div>
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4" data-testid="overview-leads-calling-review">
+          {(
+            [
+              ['all', 'Leads Called', review.called, 'border-sky-500/30 bg-sky-500/10 text-sky-200'],
+              ['answered', 'Answered', review.answered, 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'],
+              ['voicemail', 'Voicemail', review.voicemail, 'border-amber-400/30 bg-amber-400/10 text-amber-200'],
+              ['not_answered', 'Not Answered', review.not_answered, 'border-slate-400/30 bg-slate-500/15 text-slate-200'],
+            ] as [CallFilter, string, number, string][]
+          ).map(([bucket, label, value, tone]) => (
+            <button
+              key={label}
+              type="button"
+              data-testid={'overview-review-' + bucket}
+              onClick={() => onOpenLeads?.(bucket)}
+              className={'min-h-20 rounded-2xl border p-4 text-left transition hover:brightness-125 ' + tone}
+            >
+              <p className="text-xs font-semibold uppercase tracking-wide">{label}</p>
+              <p className="mt-2 text-2xl font-semibold text-white">{value}</p>
+            </button>
+          ))}
+        </div>
+      </Card>
 
       <div className="flex items-center justify-between gap-3">
         <div>

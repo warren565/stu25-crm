@@ -123,6 +123,7 @@ import {
 import { BillsView } from './views/BillsView'
 import { CampaignsView } from './views/CampaignsView'
 import { LIVE_POLL_MS, refreshLiveCampaignSeed, useLiveCampaignSeed } from './lib/liveCampaigns'
+import { syncContactsWithBaserow } from './lib/contactsRemote'
 import { BookingsView } from './views/BookingsView'
 import { CalendarView } from './views/CalendarView'
 import { CallbacksView } from './views/CallbacksView'
@@ -193,6 +194,8 @@ export default function App() {
   const [badLeadNotice, setBadLeadNotice] = useState('')
   // Called / Not Called: manual Mark Called / Unmark on this device (Baserow War_Status in live mode).
   const [calledLeads, setCalledLeads] = useState<CalledLeadState>(readCalledLeads)
+  // Outcome bucket the Leads tab should open on when arriving from Overview (null = Leads default).
+  const [leadsInitialFilter, setLeadsInitialFilter] = useState<'to_call' | 'answered' | 'voicemail' | 'not_answered' | 'all' | null>(null)
   const leadsRef = useRef<BaserowRow[]>([])
   const [contactNotice, setContactNotice] = useState('')
   const nameQueueRunning = useRef(false)
@@ -957,6 +960,15 @@ export default function App() {
     }
   }, [demo, token])
 
+  // Contacts: pull the private Baserow Contacts table on open (and merge this PC's old localStorage contacts once).
+  useEffect(() => {
+    if (demo || !token) return
+    void syncContactsWithBaserow(token)
+    const onOnline = () => void syncContactsWithBaserow(token)
+    window.addEventListener('online', onOnline)
+    return () => window.removeEventListener('online', onOnline)
+  }, [demo, token])
+
   // Load the deployed campaigns.json once on open (live + demo), then keep it fresh via the 15s poll.
   useEffect(() => {
     void refreshLiveCampaignSeed()
@@ -981,6 +993,7 @@ export default function App() {
       silentRefreshDeferred.current = false
       void loadLive(token)
       void refreshLiveCampaignSeed()
+      void syncContactsWithBaserow(token)
       window.dispatchEvent(new Event(SILENT_REFRESH_EVENT))
     }
     const id = window.setInterval(tick, LIVE_POLL_MS)
@@ -1530,6 +1543,12 @@ export default function App() {
             }}
             hideTest={hideTest}
             onOpenCalendar={() => setTab('calendar')}
+            calledLeads={calledLeads}
+            badLeads={badLeads}
+            onOpenLeads={(bucket) => {
+              setLeadsInitialFilter(bucket)
+              setTab('leads')
+            }}
           />
         ) : null}
         {tab === 'calendar' ? <CalendarView bookings={activeData.bookings} hideTest={hideTest} contacts={contacts} /> : null}
@@ -1577,6 +1596,8 @@ export default function App() {
         ) : null}
         {tab === 'leads' ? (
           <LeadsView
+            key={leadsInitialFilter ?? 'default'}
+            initialCallFilter={leadsInitialFilter ?? undefined}
             leads={visible.leads}
             contacts={contacts}
             businessOverrides={businessOverrides}

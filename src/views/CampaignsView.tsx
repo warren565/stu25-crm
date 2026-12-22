@@ -18,6 +18,7 @@ import {
   CALL_TAGS_KEY,
   bookingPhoneSet,
   callOutcomeText,
+  recordedTime,
   effectiveCallBucket,
   readCallTags,
   writeCallTags,
@@ -57,7 +58,52 @@ type Props = {
 }
 
 const AGENTS: CampaignAgent[] = ['Kelly', 'War', 'Team']
-const STATUSES: CampaignStatus[] = ['Pending', 'Planned', 'Completed']
+const STATUSES: CampaignStatus[] = ['Pending', 'Finalizing', 'Planned', 'Completed']
+
+const HOUR_MS = 60 * 60 * 1000
+
+function isLiveStatus(c: CampaignView): boolean {
+  return c.status === 'Pending' || c.status === 'Active' || c.status === 'Finalizing'
+}
+
+/** Pacific calendar dates (YYYY-MM-DD) a campaign covers: its date window plus the Pacific date of each of its calls. */
+function campaignDates(c: CampaignView): string[] {
+  const out = new Set<string>()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(c.date)) {
+    const end = c.endDate && c.endDate > c.date ? c.endDate : c.date
+    let d = c.date
+    for (let i = 0; i < 62 && d <= end; i += 1) {
+      out.add(d)
+      const [y, m, dd] = d.split('-').map(Number)
+      d = new Date(Date.UTC(y, m - 1, dd + 1)).toISOString().slice(0, 10)
+    }
+  }
+  for (const row of c.calls) {
+    const t = recordedTime(row)
+    if (t != null) out.add(pacificDateKey(new Date(t)))
+  }
+  return [...out]
+}
+
+function campaignMatchesDateFilter(c: CampaignView, mode: '72h' | 'all' | 'date', picked: string): boolean {
+  if (mode === 'all') return true
+  if (mode === 'date') {
+    if (!picked) return true
+    return campaignDates(c).includes(picked)
+  }
+  // Last 72 hours: Pending / Finalizing always visible; otherwise any call within 72h, or a campaign
+  // date that falls on one of the Pacific calendar days touched by the last 72 hours.
+  if (isLiveStatus(c)) return true
+  const now = Date.now()
+  const cutoff = now - 72 * HOUR_MS
+  if (c.calls.some((row) => {
+    const t = recordedTime(row)
+    return t != null && t >= cutoff && t <= now + HOUR_MS
+  })) return true
+  const cutoffDay = pacificDateKey(new Date(cutoff))
+  const today = pacificDateKey(new Date(now))
+  return campaignDates(c).some((d) => d >= cutoffDay && d <= today)
+}
 
 function AgentBadge({ agent }: { agent: string }) {
   const tone =
@@ -75,14 +121,17 @@ function AgentBadge({ agent }: { agent: string }) {
 
 function CampaignStatusPill({ status }: { status: CampaignStatus }) {
   const pending = status === 'Pending' || status === 'Active'
+  const finalizing = status === 'Finalizing'
   const tone = pending
     ? 'border-amber-300/70 bg-amber-400/25 text-amber-100 shadow-[0_0_0_1px_rgba(251,191,36,0.25)]'
-    : status === 'Completed'
-      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-      : 'border-zinc-500/50 bg-zinc-700/40 text-zinc-200'
+    : finalizing
+      ? 'border-indigo-300/70 bg-indigo-500/25 text-indigo-100 shadow-[0_0_0_1px_rgba(129,140,248,0.25)]'
+      : status === 'Completed'
+        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+        : 'border-zinc-500/50 bg-zinc-700/40 text-zinc-200'
   return (
     <span
-      data-testid={pending ? 'campaign-status-pending' : 'campaign-status'}
+      data-testid={pending ? 'campaign-status-pending' : finalizing ? 'campaign-status-finalizing' : 'campaign-status'}
       className={
         'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide ' + tone
       }
@@ -91,6 +140,11 @@ function CampaignStatusPill({ status }: { status: CampaignStatus }) {
         <span className="relative flex h-2 w-2" aria-hidden="true">
           <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-300 opacity-75" />
           <span className="relative inline-flex h-2 w-2 rounded-full bg-amber-300" />
+        </span>
+      ) : null}
+      {finalizing ? (
+        <span className="relative flex h-2 w-2" aria-hidden="true">
+          <span className="relative inline-flex h-2 w-2 animate-pulse rounded-full bg-indigo-300" />
         </span>
       ) : null}
       {pending ? 'Pending' : status}
@@ -508,6 +562,7 @@ function CampaignCard({
   const [visible, setVisible] = useState(PAGE_SIZE)
   const target = campaign.targetCalls || campaign.callsMade
   const isPending = campaign.status === 'Pending' || campaign.status === 'Active'
+  const isFinalizing = campaign.status === 'Finalizing'
 
   const tagged = useMemo<TaggedCall[]>(
     () =>
@@ -604,6 +659,16 @@ function CampaignCard({
           </div>
         </div>
 
+        {isFinalizing ? (
+          <p
+            className="mt-3 flex items-center gap-2 rounded-xl border border-indigo-400/40 bg-indigo-500/10 px-3 py-2 text-sm leading-6 text-indigo-100"
+            data-testid="campaign-finalizing-banner"
+          >
+            <span className="inline-flex h-2 w-2 shrink-0 animate-pulse rounded-full bg-indigo-300" aria-hidden="true" />
+            Calling finished — uploading recordings to Google Drive and finalizing CRM records…
+          </p>
+        ) : null}
+
         <div className="mt-3 grid grid-cols-3 gap-2" data-testid="campaign-outcome-counts">
           <HeaderCount label="Answered" value={counts.answered} tone="border-emerald-500/30 bg-emerald-500/10 text-emerald-200" />
           <HeaderCount label="Voicemail" value={counts.voicemail} tone="border-amber-400/30 bg-amber-400/10 text-amber-200" />
@@ -673,6 +738,13 @@ function CampaignCard({
               data-testid="campaign-pending-empty"
             >
               Campaign is pending / in progress — calls and recordings will appear here as they complete.
+            </p>
+          ) : isFinalizing ? (
+            <p
+              className="mt-3 rounded-xl border border-indigo-400/30 bg-indigo-500/10 px-3 py-2.5 text-sm leading-6 text-indigo-100"
+              data-testid="campaign-finalizing-empty"
+            >
+              Calling finished — recordings are being uploaded to Google Drive and synced to the CRM. They will appear here shortly.
             </p>
           ) : (
           <p className="mt-3 text-sm text-zinc-500">
@@ -808,6 +880,10 @@ export function CampaignsView({
   const [editing, setEditing] = useState<CampaignView | null>(null)
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({})
   const [agentFilter, setAgentFilter] = useState<'all' | CampaignAgent>('all')
+  // Date filter: default Last 72 hours; Pending / Finalizing campaigns always stay visible.
+  const [dateMode, setDateMode] = useState<'72h' | 'all' | 'date'>('72h')
+  const [pickedDate, setPickedDate] = useState('')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'Pending' | 'Finalizing' | 'Completed'>('all')
 
   useEffect(() => {
     function onStorage(e: StorageEvent) {
@@ -839,11 +915,19 @@ export function CampaignsView({
   )
   const bookingPhones = useMemo(() => bookingPhoneSet(bookings), [bookings])
 
-  const shown = campaigns.filter((c) => agentFilter === 'all' || c.agent === agentFilter)
+  const byAgent = campaigns.filter((c) => agentFilter === 'all' || c.agent === agentFilter)
+  const inDate = byAgent.filter((c) => campaignMatchesDateFilter(c, dateMode, pickedDate))
+  const shown = inDate.filter((c) => {
+    if (statusFilter === 'all') return true
+    if (statusFilter === 'Pending') return c.status === 'Pending' || c.status === 'Active'
+    return c.status === statusFilter
+  })
+  const statusCount = (s: 'Pending' | 'Finalizing' | 'Completed') =>
+    inDate.filter((c) => (s === 'Pending' ? c.status === 'Pending' || c.status === 'Active' : c.status === s)).length
   // Older campaigns stay collapsed by default; only the newest campaign with calls opens.
   // A Pending campaign (in progress) opens by default so its live calls are visible; otherwise the newest with calls.
   const latestId =
-    campaigns.find((c) => c.status === 'Pending' || c.status === 'Active')?.id ?? campaigns.find((c) => c.callsMade > 0)?.id
+    campaigns.find((c) => c.status === 'Pending' || c.status === 'Active' || c.status === 'Finalizing')?.id ?? campaigns.find((c) => c.callsMade > 0)?.id
 
   const kpis = {
     total: campaigns.length,
@@ -938,11 +1022,117 @@ export function CampaignsView({
         ))}
       </div>
 
+      <div className="flex flex-wrap items-center gap-2" data-testid="campaign-date-filter">
+        <button
+          type="button"
+          onClick={() => {
+            setDateMode('72h')
+            setPickedDate('')
+          }}
+          aria-pressed={dateMode === '72h'}
+          className={
+            'min-h-10 rounded-full border px-4 text-sm font-semibold ' +
+            (dateMode === '72h' ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200' : 'border-zinc-700 bg-zinc-900 text-zinc-300')
+          }
+        >
+          Last 72h
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setDateMode('all')
+            setPickedDate('')
+          }}
+          aria-pressed={dateMode === 'all'}
+          className={
+            'min-h-10 rounded-full border px-4 text-sm font-semibold ' +
+            (dateMode === 'all' ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200' : 'border-zinc-700 bg-zinc-900 text-zinc-300')
+          }
+        >
+          All dates
+        </button>
+        <label className="flex min-h-10 items-center gap-2 rounded-full border border-zinc-700 bg-zinc-900 px-3 text-sm text-zinc-300">
+          <span className="text-xs font-semibold uppercase tracking-wide text-zinc-400">Date</span>
+          <input
+            type="date"
+            value={pickedDate}
+            aria-label="Show campaigns on a specific date"
+            data-testid="campaign-date-picker"
+            onChange={(e) => {
+              const v = e.target.value
+              setPickedDate(v)
+              setDateMode(v ? 'date' : '72h')
+            }}
+            className={
+              'min-h-8 rounded-lg border bg-zinc-950 px-2 text-sm text-zinc-100 outline-none [color-scheme:dark] ' +
+              (dateMode === 'date' ? 'border-emerald-400/60' : 'border-zinc-700')
+            }
+          />
+        </label>
+        {dateMode === 'date' && pickedDate ? (
+          <button
+            type="button"
+            onClick={() => {
+              setPickedDate('')
+              setDateMode('72h')
+            }}
+            className="min-h-10 rounded-full border border-zinc-600 px-3 text-sm font-semibold text-zinc-200"
+          >
+            Clear date
+          </button>
+        ) : null}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter campaigns by status" data-testid="campaign-status-filters">
+        {(['all', 'Pending', 'Finalizing', 'Completed'] as const).map((st) => (
+          <button
+            key={st}
+            type="button"
+            onClick={() => setStatusFilter(st)}
+            aria-pressed={statusFilter === st}
+            className={
+              'min-h-9 rounded-full border px-3 text-xs font-semibold ' +
+              (statusFilter === st
+                ? st === 'Pending'
+                  ? 'border-amber-300/70 bg-amber-400/25 text-amber-100'
+                  : st === 'Finalizing'
+                    ? 'border-indigo-300/70 bg-indigo-500/25 text-indigo-100'
+                    : 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                : 'border-zinc-700 bg-zinc-900 text-zinc-300')
+            }
+          >
+            {st === 'all' ? 'All statuses (' + inDate.length + ')' : st + ' (' + statusCount(st) + ')'}
+          </button>
+        ))}
+      </div>
+
+      <p className="text-xs text-zinc-500" data-testid="campaign-date-filter-summary">
+        {shown.length} campaign{shown.length === 1 ? '' : 's'}{' '}
+        {dateMode === '72h'
+          ? 'from the last 72 hours (Pending and Finalizing campaigns always shown)'
+          : dateMode === 'date' && pickedDate
+            ? 'on ' + formatCampaignDate(pickedDate)
+            : 'across all dates'}
+      </p>
+
       {shown.length === 0 ? (
-        <EmptyState
-          title="No campaigns yet"
-          detail="Tap + New Campaign to plan one. Outbound recordings are grouped here automatically by agent and date."
-        />
+        campaigns.length === 0 ? (
+          <EmptyState
+            title="No campaigns yet"
+            detail="Tap + New Campaign to plan one. Outbound recordings are grouped here automatically by agent and date."
+          />
+        ) : (
+          <EmptyState
+            title={
+              dateMode === 'date' && pickedDate
+                ? 'No campaigns on ' + formatCampaignDate(pickedDate)
+                : dateMode === '72h'
+                  ? 'No campaigns in the last 72 hours'
+                  : 'No campaigns match these filters'
+            }
+            detail="Tap All dates to see every campaign, or pick another date with the calendar."
+          />
+        )
       ) : (
         <div className="space-y-3">
           {shown.map((c) => (
