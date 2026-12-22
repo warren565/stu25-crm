@@ -4,6 +4,8 @@ import { formatDuration, formatTimestamp, pacificDateKey } from '../lib/dates'
 import { countTestRows, field, isTestRow } from '../lib/fields'
 import {
   buildCampaigns,
+  campaignVmDroppedCount,
+  isVmDroppedCall,
   formatCampaignDate,
   newCampaignId,
   normalizeAgent,
@@ -401,6 +403,25 @@ const OUTCOME_BADGE: Record<CallOutcome, { label: string; tone: string }> = {
   not_answered: { label: 'Not Answered', tone: 'border-slate-400/50 bg-slate-500/20 text-slate-200' },
 }
 
+/** "VM - dropped" notification pill: shown on a campaign header (even while collapsed) and on each dropped call row. */
+function VmDroppedBadge({ count, scope }: { count: number; scope: 'campaign' | 'call' }) {
+  return (
+    <span
+      data-testid={scope === 'campaign' ? 'campaign-vm-dropped-badge' : 'call-vm-dropped-badge'}
+      data-count={count}
+      title={
+        scope === 'campaign'
+          ? count + ' voicemail drop' + (count === 1 ? '' : 's') + ' completed in this campaign'
+          : 'Voicemail drop completed on this call'
+      }
+      className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-fuchsia-300/80 bg-fuchsia-500/25 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-fuchsia-100 shadow-[0_0_10px_rgba(217,70,239,0.35)]"
+    >
+      <span aria-hidden="true">📼</span>
+      VM - dropped{scope === 'campaign' && count > 1 ? ' (' + count + ')' : ''}
+    </span>
+  )
+}
+
 function OutcomeBadge({ outcome }: { outcome: CallOutcome }) {
   const b = OUTCOME_BADGE[outcome]
   return (
@@ -467,6 +488,7 @@ function OutboundCallCard({
         </div>
         <div className="flex flex-col items-end gap-1">
           <OutcomeBadge outcome={outcome} />
+          {isVmDroppedCall(row) ? <VmDroppedBadge count={1} scope="call" /> : null}
           <BucketPill bucket={bucket} manual={manual} />
           {status ? <StatusBadge value={status} /> : null}
           {isTestRow(row) ? <TestBadge /> : null}
@@ -583,6 +605,8 @@ function CampaignCard({
   const target = campaign.targetCalls || campaign.callsMade
   const isPending = campaign.status === 'Pending' || campaign.status === 'Active'
   const isFinalizing = campaign.status === 'Finalizing'
+  // "VM - dropped" notification: campaign.vmDroppedCount / vmDroppedAt, or any call row whose Notes contain vm_dropped.
+  const vmDropped = campaignVmDroppedCount(campaign)
 
   const tagged = useMemo<TaggedCall[]>(
     () =>
@@ -678,6 +702,7 @@ function CampaignCard({
           <div className="flex shrink-0 flex-col items-end gap-1">
             <CampaignStatusPill status={campaign.status} />
             <AgentBadge agent={campaign.agent} />
+            {vmDropped > 0 ? <VmDroppedBadge count={vmDropped} scope="campaign" /> : null}
           </div>
         </div>
 

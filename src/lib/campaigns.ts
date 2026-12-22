@@ -32,6 +32,10 @@ export type Campaign = {
   /** Match outbound calls by agent (+ date window). Defaults to the campaign agent when no callIds. */
   matchAgent?: string
   notes: string
+  /** Voicemail drops completed by vm_drop.py for this campaign (shows the "VM - dropped" badge). */
+  vmDroppedCount?: number
+  /** ISO time of the latest voicemail drop for this campaign. */
+  vmDroppedAt?: string
 }
 
 export const CAMPAIGNS_KEY = 'stu25_campaigns_v1'
@@ -90,7 +94,25 @@ export function normalizeCampaign(raw: Partial<Campaign> & Record<string, unknow
     startRowId: Number.isFinite(Number(raw.startRowId)) && Number(raw.startRowId) > 0 ? Number(raw.startRowId) : undefined,
     matchAgent: raw.matchAgent ? String(raw.matchAgent) : undefined,
     notes: String(raw.notes ?? ''),
+    vmDroppedCount: Number(raw.vmDroppedCount) > 0 ? Math.floor(Number(raw.vmDroppedCount)) : undefined,
+    vmDroppedAt: raw.vmDroppedAt ? String(raw.vmDroppedAt) : undefined,
   }
+}
+
+const VM_DROPPED_RE = /\bvm_dropped\b/i
+
+/** True when a Call Recordings row was a completed voicemail drop (Notes contain vm_dropped / vm_dropped=true). */
+export function isVmDroppedCall(row: BaserowRow): boolean {
+  const notes = field(row, 'Summary', 'summary', 'Notes', 'notes')
+  if (/vm_dropped\s*=\s*false/i.test(notes)) return false
+  return VM_DROPPED_RE.test(notes)
+}
+
+/** Number of dropped voicemails for a campaign: max(campaign.vmDroppedCount, call rows tagged vm_dropped). */
+export function campaignVmDroppedCount(campaign: { vmDroppedCount?: number; vmDroppedAt?: string; calls: BaserowRow[] }): number {
+  const fromRows = campaign.calls.filter(isVmDroppedCall).length
+  const fromCampaign = Number(campaign.vmDroppedCount) > 0 ? Math.floor(Number(campaign.vmDroppedCount)) : campaign.vmDroppedAt ? 1 : 0
+  return Math.max(fromRows, fromCampaign)
 }
 
 export function readCampaignsState(): CampaignsLocalState {
