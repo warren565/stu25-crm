@@ -388,20 +388,31 @@ const PAGE_SIZE = 25
 type CallFilter = 'prospects' | 'interested' | 'all' | CallOutcome
 
 /** Top-level Campaigns outcome filter across all campaigns. Non Answered = Voicemail + Not Answered. */
-export type OutcomeScope = 'all' | 'answered' | 'non_answered'
+export type OutcomeScope = 'all' | 'answered' | 'non_answered' | 'vm_dropped'
 
-function inOutcomeScope(outcome: CallOutcome, scope: OutcomeScope): boolean {
+/** True when a call belongs to the top-level Calls filter. VM Dropped = Notes contain vm_dropped (not vm_dropped=false). */
+function inOutcomeScope(row: BaserowRow, scope: OutcomeScope): boolean {
   if (scope === 'all') return true
+  if (scope === 'vm_dropped') return isVmDroppedCall(row)
+  const outcome = classifyCallOutcome(row)
   if (scope === 'answered') return outcome === 'answered'
   return outcome !== 'answered'
 }
 
 function scopeLabel(scope: OutcomeScope): string {
-  return scope === 'answered' ? 'Answered' : scope === 'non_answered' ? 'Non Answered' : ''
+  return scope === 'answered' ? 'Answered' : scope === 'non_answered' ? 'Non Answered' : scope === 'vm_dropped' ? 'VM Dropped' : ''
 }
 
 function campaignScopeCount(c: CampaignView, scope: OutcomeScope): number {
-  return c.calls.filter((row) => inOutcomeScope(classifyCallOutcome(row), scope)).length
+  return c.calls.filter((row) => inOutcomeScope(row, scope)).length
+}
+
+/** Small detail for a dropped voicemail: answered_by=... from Notes, if the drop runner logged it. */
+function vmDroppedDetail(row: BaserowRow): string {
+  const notes = field(row, 'Summary', 'summary', 'Notes', 'notes')
+  const m = /answered_by=([a-z0-9_]+)/i.exec(notes)
+  if (!m) return ''
+  return 'answered by ' + m[1].replace(/_/g, ' ')
 }
 
 type TaggedCall = { row: BaserowRow; bucket: CallBucket; manual: boolean; outcome: CallOutcome }
@@ -442,6 +453,54 @@ function VmDroppedBadge({ count, scope }: { count: number; scope: 'campaign' | '
       <span aria-hidden="true">📼</span>
       VM - dropped{scope === 'campaign' && count > 1 ? ' (' + count + ')' : ''}
     </span>
+  )
+}
+
+/**
+ * Dedicated "VM Dropped" section on every call card inside an expanded campaign (desktop + mobile):
+ * purple "📼 VM Dropped" badge (+ answered_by detail when logged) when the call had a voicemail dropped,
+ * muted "No" otherwise, so every call visibly shows its VM Dropped status.
+ */
+function CallVmDroppedSection({ row }: { row: BaserowRow }) {
+  const dropped = isVmDroppedCall(row)
+  const detail = dropped ? vmDroppedDetail(row) : ''
+  return (
+    <div
+      data-testid="call-vm-dropped-section"
+      data-vm-dropped={dropped ? 'true' : 'false'}
+      className={
+        'mt-2 flex min-h-9 flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-xl border px-3 py-1.5 ' +
+        (dropped ? 'border-fuchsia-400/40 bg-fuchsia-500/10' : 'border-zinc-800 bg-zinc-900/60')
+      }
+    >
+      <span className={'shrink-0 text-[11px] font-semibold uppercase tracking-wide ' + (dropped ? 'text-fuchsia-200' : 'text-zinc-400')}>
+        VM Dropped
+      </span>
+      <span className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+        {dropped ? (
+          <>
+            <span
+              data-testid="call-vm-dropped-badge"
+              data-count={1}
+              title="Voicemail drop completed on this call"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-fuchsia-300/80 bg-fuchsia-500/25 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-fuchsia-100 shadow-[0_0_10px_rgba(217,70,239,0.35)]"
+            >
+              <span aria-hidden="true">📼</span>
+              VM Dropped
+            </span>
+            {detail ? (
+              <span className="whitespace-nowrap text-[11px] text-fuchsia-200/80" data-testid="call-vm-dropped-detail">
+                {detail}
+              </span>
+            ) : null}
+          </>
+        ) : (
+          <span data-testid="call-vm-dropped-no" className="text-sm font-semibold text-zinc-500">
+            No
+          </span>
+        )}
+      </span>
+    </div>
   )
 }
 
@@ -517,12 +576,12 @@ function OutboundCallCard({
         </div>
         <div className="flex flex-col items-end gap-1">
           <OutcomeBadge outcome={outcome} />
-          {isVmDroppedCall(row) ? <VmDroppedBadge count={1} scope="call" /> : null}
           <BucketPill bucket={bucket} manual={manual} />
           {status ? <StatusBadge value={status} /> : null}
           {isTestRow(row) ? <TestBadge /> : null}
         </div>
       </div>
+      <CallVmDroppedSection row={row} />
       {notes.summary ? <p className="mt-2 text-sm leading-6 text-zinc-200">{notes.summary}</p> : null}
       <RecordingRowActions row={row} source={source} />
       <div className="mt-2 flex gap-2" aria-label="Tag this call">
@@ -825,14 +884,14 @@ function CampaignCard({
     }
     return s
   }, [tagged, recallStates])
-  const scopeCount = tagged.filter((c) => inOutcomeScope(c.outcome, outcomeScope)).length
+  const scopeCount = tagged.filter((c) => inOutcomeScope(c.row, outcomeScope)).length
   const q = query.trim().toLowerCase()
   const qDigits = q.replace(/\D/g, '')
   const filtered = useMemo(() => {
     return tagged.filter((c) => {
       if (filter === 'prospects' && c.bucket !== 'prospect') return false
       if (filter === 'interested' && c.bucket !== 'interested') return false
-      if (!inOutcomeScope(c.outcome, outcomeScope)) return false
+      if (!inOutcomeScope(c.row, outcomeScope)) return false
       if ((filter === 'answered' || filter === 'voicemail' || filter === 'not_answered') && c.outcome !== filter) return false
       if (!q) return true
       const text = searchText(c.row, contacts)
@@ -928,7 +987,9 @@ function CampaignCard({
                 'mt-2 inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ' +
                 (outcomeScope === 'answered'
                   ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
-                  : 'border-amber-400/60 bg-amber-400/15 text-amber-200')
+                  : outcomeScope === 'vm_dropped'
+                    ? 'border-fuchsia-300/80 bg-fuchsia-500/25 text-fuchsia-100'
+                    : 'border-amber-400/60 bg-amber-400/15 text-amber-200')
               }
               data-testid="campaign-scope-badge"
               data-scope={outcomeScope}
@@ -1240,13 +1301,15 @@ export function CampaignsView({
   const outcomeCounts = (() => {
     let all = 0
     let answered = 0
+    let vmDropped = 0
     for (const c of inScope) {
       for (const row of c.calls) {
         all += 1
         if (classifyCallOutcome(row) === 'answered') answered += 1
+        if (isVmDroppedCall(row)) vmDropped += 1
       }
     }
-    return { all, answered, non_answered: all - answered }
+    return { all, answered, non_answered: all - answered, vm_dropped: vmDropped }
   })()
   const shown = outcomeScope === 'all' ? inScope : inScope.filter((c) => campaignScopeCount(c, outcomeScope) > 0)
   const shownScopeCalls = shown.reduce((sum, c) => sum + campaignScopeCount(c, outcomeScope), 0)
@@ -1406,6 +1469,7 @@ export function CampaignsView({
             <option value="all">All calls ({outcomeCounts.all})</option>
             <option value="answered">Answered ({outcomeCounts.answered})</option>
             <option value="non_answered">Non Answered ({outcomeCounts.non_answered})</option>
+            <option value="vm_dropped">VM Dropped ({outcomeCounts.vm_dropped})</option>
           </select>
         </label>
 
