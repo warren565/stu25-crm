@@ -52,6 +52,16 @@ import {
   type BadLeadState,
 } from './lib/badLeads'
 import {
+  markCalledLocal,
+  readCalledLeads,
+  unmarkCalledLocal,
+  writeCalledLeads,
+  buildCalledPhoneIndex,
+  warStatusForMarkCalled,
+  warStatusForUnmark,
+  type CalledLeadState,
+} from './lib/calledLeads'
+import {
   CONTACTS_EVENT,
   buildContacts,
   deleteContact,
@@ -181,6 +191,8 @@ export default function App() {
   // Bad Leads: Baserow Las Vegas Leads War_Status "Bad Lead" + localStorage stu25_bad_leads_v1 mirror.
   const [badLeads, setBadLeads] = useState<BadLeadState>(readBadLeads)
   const [badLeadNotice, setBadLeadNotice] = useState('')
+  // Called / Not Called: manual Mark Called / Unmark on this device (Baserow War_Status in live mode).
+  const [calledLeads, setCalledLeads] = useState<CalledLeadState>(readCalledLeads)
   const leadsRef = useRef<BaserowRow[]>([])
   const [contactNotice, setContactNotice] = useState('')
   const nameQueueRunning = useRef(false)
@@ -199,6 +211,41 @@ export default function App() {
   function saveBadLeads(next: BadLeadState) {
     setBadLeads(next)
     writeBadLeads(next)
+  }
+
+  function saveCalledLeads(next: CalledLeadState) {
+    setCalledLeads(next)
+    writeCalledLeads(next)
+  }
+
+  async function markLeadCalled(row: BaserowRow) {
+    saveCalledLeads(markCalledLocal(readCalledLeads(), row))
+    const value = warStatusForMarkCalled(row)
+    if (demo || !token || value === null) return
+    await enqueueWrite(row.id, async () => {
+      try {
+        await updateLeadWarStatus(token, row.id, value)
+        setLocalLeadWarStatus(new Set([row.id]), value)
+      } catch {
+        setBadLeadNotice('Marked Called on this device. Baserow could not be updated.')
+      }
+    })
+  }
+
+  async function unmarkLeadCalled(row: BaserowRow) {
+    const before = readCalledLeads()
+    const index = buildCalledPhoneIndex(data.recordings, data.bookings, data.callbacks)
+    const value = warStatusForUnmark(before, row, index)
+    saveCalledLeads(unmarkCalledLocal(before, row))
+    if (demo || !token || value === null) return
+    await enqueueWrite(row.id, async () => {
+      try {
+        await updateLeadWarStatus(token, row.id, value)
+        setLocalLeadWarStatus(new Set([row.id]), value)
+      } catch {
+        setBadLeadNotice('Moved to Not Called on this device. Baserow could not be updated.')
+      }
+    })
   }
 
   function setLocalLeadWarStatus(ids: Set<number>, value: string | ((row: BaserowRow) => string)) {
@@ -1545,6 +1592,12 @@ export default function App() {
             badLeads={badLeads}
             onMarkBadLead={(row) => void markBadLeadRows([row])}
             onRestoreBadLead={(row) => void restoreBadLeadRows([row])}
+            recordings={data.recordings}
+            bookings={data.bookings}
+            callbacks={data.callbacks}
+            calledLeads={calledLeads}
+            onMarkCalled={(row) => void markLeadCalled(row)}
+            onUnmarkCalled={(row) => void unmarkLeadCalled(row)}
           />
         ) : null}
         {tab === 'bills' ? <BillsView recordings={data.recordings} /> : null}
