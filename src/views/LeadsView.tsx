@@ -14,8 +14,11 @@ import { isBadLead, type BadLeadState } from '../lib/badLeads'
 import {
   buildCalledPhoneIndex,
   calledDateLabel,
-  leadCalledInfo,
+  leadOutcomeInfo,
   type CalledLeadState,
+  type LeadOutcome,
+  type LeadOutcomeInfo,
+  type ManualOutcome,
   EMPTY_CALLED_LEADS,
 } from '../lib/calledLeads'
 
@@ -34,13 +37,114 @@ type Props = {
   callbacks?: BaserowRow[]
   /** Manual Mark Called / Unmark made on this device. */
   calledLeads?: CalledLeadState
-  onMarkCalled?: (row: BaserowRow) => void
-  onUnmarkCalled?: (row: BaserowRow) => void
+  /** Manual Mark Answered / Voicemail / Not Answered / Return to Queue. */
+  onSetLeadOutcome?: (row: BaserowRow, outcome: ManualOutcome) => void
 }
 
-type CallFilter = 'not_called' | 'called' | 'all'
+type CallFilter = 'to_call' | 'answered' | 'voicemail' | 'not_answered' | 'all'
 
 const PAGE_SIZE = 50
+
+function LeadOutcomeBadge({ outcome, date, agent }: { outcome: LeadOutcome; date: string; agent: string }) {
+  const title = agent ? 'Called by ' + agent : undefined
+  if (outcome === 'answered') {
+    return (
+      <span
+        data-testid="called-badge"
+        data-outcome="answered"
+        className="inline-flex max-w-[11rem] flex-wrap justify-end rounded-full border border-emerald-400/50 bg-emerald-500/15 px-2 py-0.5 text-right text-[11px] font-semibold uppercase tracking-wide text-emerald-200"
+        title={title}
+      >
+        ✓ Answered{date ? <span className="ml-1 normal-case tracking-normal text-emerald-300/90">· {date}</span> : null}
+      </span>
+    )
+  }
+  if (outcome === 'voicemail') {
+    return (
+      <span
+        data-testid="recall-badge"
+        data-outcome="voicemail"
+        className="inline-flex max-w-[11rem] flex-wrap justify-end rounded-full border border-amber-400/40 bg-amber-400/10 px-2 py-0.5 text-right text-[11px] font-semibold uppercase tracking-wide text-amber-200/90"
+        title={title}
+      >
+        Voicemail · Recall{date ? <span className="ml-1 normal-case tracking-normal text-amber-200/70">· {date}</span> : null}
+      </span>
+    )
+  }
+  if (outcome === 'not_answered') {
+    return (
+      <span
+        data-testid="recall-badge"
+        data-outcome="not_answered"
+        className="inline-flex max-w-[11rem] flex-wrap justify-end rounded-full border border-slate-400/40 bg-slate-500/15 px-2 py-0.5 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-200"
+        title={title}
+      >
+        Not Answered · Recall{date ? <span className="ml-1 normal-case tracking-normal text-slate-300/80">· {date}</span> : null}
+      </span>
+    )
+  }
+  return (
+    <span
+      data-testid="not-called-badge"
+      data-outcome="never"
+      className="inline-flex rounded-full border border-sky-400/40 bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-sky-200"
+    >
+      Not Called
+    </span>
+  )
+}
+
+function LeadOutcomeButtons({ outcome, onPick }: { outcome: LeadOutcome; onPick: (next: ManualOutcome) => void }) {
+  const base = 'inline-flex min-h-11 items-center rounded-xl border px-3 text-sm font-semibold '
+  return (
+    <>
+      {outcome !== 'answered' ? (
+        <button
+          type="button"
+          data-testid="mark-answered-button"
+          onClick={() => onPick('answered')}
+          className={base + 'border-emerald-400/50 bg-emerald-500/10 text-emerald-200'}
+          title="A person answered — move this lead to Answered"
+        >
+          ✓ Mark Answered
+        </button>
+      ) : null}
+      {outcome !== 'voicemail' ? (
+        <button
+          type="button"
+          data-testid="mark-voicemail-button"
+          onClick={() => onPick('voicemail')}
+          className={base + 'border-amber-400/40 bg-amber-400/10 text-amber-200'}
+          title="Went to voicemail — put back in To Call to be re-called"
+        >
+          Mark Voicemail
+        </button>
+      ) : null}
+      {outcome !== 'not_answered' ? (
+        <button
+          type="button"
+          data-testid="mark-not-answered-button"
+          onClick={() => onPick('not_answered')}
+          className={base + 'border-slate-400/40 bg-slate-500/15 text-slate-200'}
+          title="No answer / IVR — put back in To Call to be re-called"
+        >
+          Mark Not Answered
+        </button>
+      ) : null}
+      {outcome !== 'never' ? (
+        <button
+          type="button"
+          data-testid="return-to-queue-button"
+          onClick={() => onPick('queue')}
+          className={base + 'border-zinc-700 text-zinc-100'}
+          title="Clear the outcome and return this lead to To Call as Not Called"
+        >
+          Return to Queue
+        </button>
+      ) : null}
+    </>
+  )
+}
 
 function leadName(row: BaserowRow): string {
   return field(row, 'Business_Name', 'business_name', 'Name', 'name') || 'Unnamed lead'
@@ -58,8 +162,7 @@ export function LeadsView({
   bookings = [],
   callbacks = [],
   calledLeads = EMPTY_CALLED_LEADS,
-  onMarkCalled,
-  onUnmarkCalled,
+  onSetLeadOutcome,
 }: Props) {
   const [showBad, setShowBad] = useState(false)
   const isBad = (row: BaserowRow) => (badLeads ? isBadLead(row, badLeads) : false)
@@ -73,19 +176,19 @@ export function LeadsView({
   const [hasIg, setHasIg] = useState(false)
   const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<BaserowRow | null>(null)
-  // Called / Not Called category. Default "Not Called" so uncalled leads are ready to work.
-  const [callFilter, setCallFilter] = useState<CallFilter>('not_called')
+  // Outcome category. Default "To Call" = never called + Voicemail + Not Answered (to be re-called).
+  const [callFilter, setCallFilter] = useState<CallFilter>('to_call')
 
   const calledIndex = useMemo(
     () => buildCalledPhoneIndex(recordings, bookings, callbacks),
     [recordings, bookings, callbacks],
   )
-  const calledInfo = useMemo(() => {
-    const map = new Map<number, ReturnType<typeof leadCalledInfo>>()
-    for (const row of allLeads) map.set(row.id, leadCalledInfo(row, calledIndex, calledLeads))
+  const outcomeInfo = useMemo(() => {
+    const map = new Map<number, LeadOutcomeInfo>()
+    for (const row of allLeads) map.set(row.id, leadOutcomeInfo(row, calledIndex, calledLeads))
     return map
   }, [allLeads, calledIndex, calledLeads])
-  const isCalled = (row: BaserowRow) => calledInfo.get(row.id)?.called ?? false
+  const outcomeOf = (row: BaserowRow): LeadOutcome => outcomeInfo.get(row.id)?.outcome ?? 'never'
 
   const categories = useMemo(() => {
     return [...new Set(leads.map((row) => field(row, 'category', 'Category')).filter(Boolean))].sort()
@@ -110,13 +213,19 @@ export function LeadsView({
     })
   }, [category, hasIg, hasWebsite, leads, query])
 
-  const calledCount = useMemo(() => baseFiltered.filter(isCalled).length, [baseFiltered, calledInfo])
-  const notCalledCount = baseFiltered.length - calledCount
+  const bucketCounts = useMemo(() => {
+    const c = { never: 0, answered: 0, voicemail: 0, not_answered: 0 }
+    for (const row of baseFiltered) c[outcomeOf(row)] += 1
+    return { ...c, to_call: c.never + c.voicemail + c.not_answered, all: baseFiltered.length }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baseFiltered, outcomeInfo])
 
   const filtered = useMemo(() => {
     if (callFilter === 'all') return baseFiltered
-    return baseFiltered.filter((row) => (callFilter === 'called' ? isCalled(row) : !isCalled(row)))
-  }, [baseFiltered, callFilter, calledInfo])
+    if (callFilter === 'to_call') return baseFiltered.filter((row) => outcomeOf(row) !== 'answered')
+    return baseFiltered.filter((row) => outcomeOf(row) === callFilter)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baseFiltered, callFilter, outcomeInfo])
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const currentPage = Math.min(page, pageCount)
@@ -133,24 +242,30 @@ export function LeadsView({
       </div>
       <div
         role="tablist"
-        aria-label="Called category"
+        aria-label="Lead call outcome"
         data-testid="lead-call-tabs"
-        className="grid grid-cols-3 gap-1.5 rounded-2xl border border-zinc-800 bg-zinc-900/80 p-1.5"
+        className="grid grid-cols-6 gap-1.5 rounded-2xl border border-zinc-800 bg-zinc-900/80 p-1.5"
       >
         {(
           [
-            ['not_called', 'Not Called', notCalledCount],
-            ['called', 'Called', calledCount],
-            ['all', 'All Leads', baseFiltered.length],
-          ] as [CallFilter, string, number][]
-        ).map(([key, label, count]) => {
+            ['to_call', 'To Call', bucketCounts.to_call, 'col-span-3'],
+            ['answered', 'Answered', bucketCounts.answered, 'col-span-3'],
+            ['voicemail', 'Voicemail', bucketCounts.voicemail, 'col-span-2'],
+            ['not_answered', 'Not Answered', bucketCounts.not_answered, 'col-span-2'],
+            ['all', 'All Leads', bucketCounts.all, 'col-span-2'],
+          ] as [CallFilter, string, number, string][]
+        ).map(([key, label, count, span]) => {
           const active = callFilter === key
           const tone =
-            key === 'called'
+            key === 'answered'
               ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100'
-              : key === 'not_called'
-                ? 'border-sky-400/60 bg-sky-500/20 text-sky-100'
-                : 'border-zinc-400/60 bg-zinc-700/60 text-white'
+              : key === 'voicemail'
+                ? 'border-amber-400/60 bg-amber-400/15 text-amber-100'
+                : key === 'not_answered'
+                  ? 'border-slate-400/60 bg-slate-500/25 text-slate-100'
+                  : key === 'to_call'
+                    ? 'border-sky-400/60 bg-sky-500/20 text-sky-100'
+                    : 'border-zinc-400/60 bg-zinc-700/60 text-white'
           return (
             <button
               key={key}
@@ -163,7 +278,8 @@ export function LeadsView({
                 setPage(1)
               }}
               className={
-                'flex min-h-12 min-w-0 flex-col items-center justify-center rounded-xl border px-1 py-1.5 text-center transition ' +
+                span +
+                ' flex min-h-12 min-w-0 flex-col items-center justify-center rounded-xl border px-1 py-1.5 text-center transition ' +
                 (active ? tone : 'border-transparent text-zinc-400 hover:text-zinc-200')
               }
             >
@@ -175,6 +291,9 @@ export function LeadsView({
           )
         })}
       </div>
+      <p className="-mt-2 text-xs text-zinc-500" data-testid="lead-call-hint">
+        To Call = never called + Voicemail + Not Answered (put back to be re-called). Answered = a person picked up.
+      </p>
       <SearchField
         value={query}
         onChange={(value) => {
@@ -238,10 +357,18 @@ export function LeadsView({
 
       {pageRows.length === 0 ? (
         <EmptyState
-          title={callFilter === 'called' && baseFiltered.length > 0 ? 'No called leads yet' : 'No leads match'}
+          title={
+            baseFiltered.length > 0 && callFilter === 'answered'
+              ? 'No answered leads yet'
+              : baseFiltered.length > 0 && callFilter === 'voicemail'
+                ? 'No voicemail leads'
+                : baseFiltered.length > 0 && callFilter === 'not_answered'
+                  ? 'No not-answered leads'
+                  : 'No leads match'
+          }
           detail={
-            callFilter === 'called' && baseFiltered.length > 0
-              ? 'Leads move here automatically once the AI calls them, or when you tap Mark Called.'
+            baseFiltered.length > 0 && callFilter !== 'all' && callFilter !== 'to_call'
+              ? 'Leads land here automatically from campaign call outcomes, or when you set the outcome on a lead.'
               : 'Adjust search or filters.'
           }
         />
@@ -251,11 +378,9 @@ export function LeadsView({
             const website = websiteHref(leadWebsite(row))
             const instagram = instagramHref(leadInstagram(row))
             const bad = isBad(row)
-            const info = calledInfo.get(row.id)
-            const called = info?.called ?? false
-            const calledDetail = called
-              ? [info?.outcome, calledDateLabel(info?.date ?? '')].filter(Boolean).join(' · ')
-              : ''
+            const info = outcomeInfo.get(row.id)
+            const outcome = info?.outcome ?? 'never'
+            const outcomeDate = calledDateLabel(info?.date ?? '')
             return (
               <Card key={row.id}>
                 <div className="flex items-start justify-between gap-3">
@@ -284,22 +409,7 @@ export function LeadsView({
                         Bad Lead
                       </span>
                     ) : null}
-                    {called ? (
-                      <span
-                        data-testid="called-badge"
-                        className="inline-flex max-w-[11rem] flex-wrap justify-end rounded-full border border-emerald-400/50 bg-emerald-500/15 px-2 py-0.5 text-right text-[11px] font-semibold uppercase tracking-wide text-emerald-200"
-                        title={info?.agent ? 'Called by ' + info.agent : undefined}
-                      >
-                        ✓ Called{calledDetail ? <span className="ml-1 normal-case tracking-normal text-emerald-300/90">· {calledDetail}</span> : null}
-                      </span>
-                    ) : (
-                      <span
-                        data-testid="not-called-badge"
-                        className="inline-flex rounded-full border border-sky-400/40 bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-sky-200"
-                      >
-                        Not Called
-                      </span>
-                    )}
+                    <LeadOutcomeBadge outcome={outcome} date={outcomeDate} agent={info?.agent ?? ''} />
                     {field(row, 'Status', 'status') ? <StatusBadge value={field(row, 'Status', 'status')} /> : null}
                   </div>
                 </div>
@@ -330,31 +440,11 @@ export function LeadsView({
                     </a>
                   ) : null}
                 </div>
-                {onMarkBadLead || onRestoreBadLead || onMarkCalled || onUnmarkCalled ? (
+                {onMarkBadLead || onRestoreBadLead || onSetLeadOutcome ? (
                   <div className="mt-3 flex flex-wrap justify-end gap-2">
-                    {called
-                      ? onUnmarkCalled && (
-                          <button
-                            type="button"
-                            data-testid="unmark-called-button"
-                            onClick={() => onUnmarkCalled(row)}
-                            className="inline-flex min-h-11 items-center rounded-xl border border-zinc-700 px-3 text-sm font-semibold text-zinc-100"
-                            title="Move back to Not Called"
-                          >
-                            Unmark Called
-                          </button>
-                        )
-                      : onMarkCalled && (
-                          <button
-                            type="button"
-                            data-testid="mark-called-button"
-                            onClick={() => onMarkCalled(row)}
-                            className="inline-flex min-h-11 items-center rounded-xl border border-emerald-400/50 bg-emerald-500/10 px-3 text-sm font-semibold text-emerald-200"
-                            title="Move this lead to the Called category"
-                          >
-                            ✓ Mark Called
-                          </button>
-                        )}
+                    {onSetLeadOutcome ? (
+                      <LeadOutcomeButtons outcome={outcome} onPick={(next) => onSetLeadOutcome(row, next)} />
+                    ) : null}
                     {bad ? (
                       onRestoreBadLead ? (
                         <button
@@ -436,13 +526,15 @@ export function LeadsView({
             </div>
             <dl className="mt-4 space-y-3 text-sm">
               <div>
-                <dt className="text-zinc-500">Called</dt>
+                <dt className="text-zinc-500">Call outcome</dt>
                 <dd className="text-zinc-100" data-testid="detail-called">
                   {(() => {
-                    const info = calledInfo.get(selected.id)
-                    if (!info?.called) return 'Not Called'
-                    const bits = [info.outcome, calledDateLabel(info.date), info.agent ? 'by ' + info.agent : ''].filter(Boolean)
-                    return 'Called' + (bits.length ? ' · ' + bits.join(' · ') : '')
+                    const info = outcomeInfo.get(selected.id)
+                    const o = info?.outcome ?? 'never'
+                    if (o === 'never') return info?.reason === 'manual' ? 'Not Called (returned to queue)' : 'Not Called'
+                    const label = o === 'answered' ? 'Answered' : o === 'voicemail' ? 'Voicemail · Recall' : 'Not Answered · Recall'
+                    const bits = [calledDateLabel(info?.date ?? ''), info?.agent ? 'by ' + info.agent : ''].filter(Boolean)
+                    return label + (bits.length ? ' · ' + bits.join(' · ') : '')
                   })()}
                 </dd>
               </div>

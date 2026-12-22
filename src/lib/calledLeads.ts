@@ -2,58 +2,79 @@ import { field, isTestRow } from './fields'
 import { pacificDateKey } from './dates'
 import { normalizePhone, rowPhone } from './contacts'
 import { leadPhoneKey, leadWarStatus } from './badLeads'
+import { classifyCallOutcome, statusOutcome, OUTCOME_LABEL, type CallOutcome } from './callOutcome'
 import type { BaserowRow } from '../types'
 
 /**
- * Called / Not Called leads (Warren, Dec 21 2026).
+ * Lead call outcomes (Warren, Dec 21 2026).
  *
- * "Any leads called should be put in a called category within the page. That way we can
- * always know who has been called and who hasn't in the crm."
+ * "the campaign, when called should put leads in (Voice mail / Answered / Not Answered).
+ *  All voice mail and not answered should be put back into leads to be re called."
  *
- * A lead in Baserow "Las Vegas Leads" (1398836) is Called when EITHER
- * - its own status columns say so: War_Status / Kelly_Status (the columns the bots write),
- *   plus Status / Call_Status / Outcome if they ever exist, contain a call outcome word
- *   (called, contacted, booked, voicemail, no answer, callback, interested, not interested,
- *   wrong number, busy, completed), or Last_Called is filled in; OR
- * - its normalized 10-digit phone matches a non-test call in Call Recordings (1398839),
- *   or a non-test booking (1398837) / callback (1398838).
+ * Every lead in Baserow "Las Vegas Leads" (1398836) is in exactly one bucket:
+ * - never:        never called
+ * - voicemail:    last call went to voicemail            -> back in the To Call queue (recall)
+ * - not_answered: last call was IVR / no answer / busy   -> back in the To Call queue (recall)
+ * - answered:     a human actually answered
  *
- * Manual Mark Called / Unmark from the Leads page is stored on this device
- * (localStorage stu25_called_leads_v1) and, in live mode, in War_Status:
- * "Called (manual ...)" / "Not Called (manual ...)". A manual "Not Called" wins over a
- * phone match so a lead can be moved back. "Bad Lead" values are never overwritten.
+ * Where the outcome comes from, in order:
+ * 1. A manual choice made on this device / written to War_Status by the Leads page:
+ *    "Answered|Voicemail|Not Answered (manual YYYY-MM-DD)", legacy "Called (manual ...)" (= Answered),
+ *    "Not Called (manual ...)" (= back in the queue as never called).
+ * 2. An explicit outcome on the lead's own status columns (Kelly_Status / War_Status / Status ...):
+ *    "Voicemail", "Not Answered", "Answered", "Booked", "Callback", "Interested", "Not Interested".
+ *    A bare "called <timestamp>" / "Called" only means the lead was dialed, not that it was answered.
+ * 3. The latest non-test OUTBOUND call to the lead's phone in Call Recordings (1398839), classified
+ *    by callOutcome.ts. Inbound calls (e.g. a business calling back and hanging up) do not change it.
+ * 4. A non-test booking (1398837) / callback (1398838) on the lead's phone -> Answered.
+ * 5. Dialed with no outcome anywhere -> Not Answered (so it can be re-called).
+ *
+ * "Bad Lead" values in War_Status are never overwritten.
  */
 
+export type LeadOutcome = 'never' | CallOutcome
+
+export type ManualOutcome = CallOutcome | 'queue'
+
 export type CalledLeadState = {
-  /** Lead ids marked Called on this device. */
+  /** Lead ids marked Called/Answered on this device (legacy Mark Called). */
   called: number[]
-  /** Lead ids marked Not Called on this device. */
+  /** Lead ids marked Not Called on this device (legacy Unmark). */
   uncalled: number[]
   /** War_Status before the manual mark, so Unmark can put it back. */
   prev: Record<string, string>
+  /** Manual outcome chosen on this device (Mark Answered / Voicemail / Not Answered / Return to Queue). */
+  manual: Record<string, ManualOutcome>
 }
 
-export const EMPTY_CALLED_LEADS: CalledLeadState = { called: [], uncalled: [], prev: {} }
+export const EMPTY_CALLED_LEADS: CalledLeadState = { called: [], uncalled: [], prev: {}, manual: {} }
 export const CALLED_LEADS_KEY = 'stu25_called_leads_v1'
 export const CALLED_VALUE = 'Called'
 export const NOT_CALLED_VALUE = 'Not Called'
 
-export type CalledInfo = {
+export type LeadOutcomeInfo = {
+  outcome: LeadOutcome
+  /** True when the lead was dialed at least once. */
   called: boolean
   /** Why: 'manual' | 'status' | 'call' | 'booking' | 'callback' | '' */
   reason: 'manual' | 'status' | 'call' | 'booking' | 'callback' | ''
-  outcome: string
+  detail: string
   date: string
   agent: string
 }
 
-export type CalledHit = { outcome: string; date: string; agent: string; source: 'call' | 'booking' | 'callback' }
-export type CalledPhoneIndex = Map<string, CalledHit>
+export type OutcomeHit = {
+  outcome: CallOutcome | 'called'
+  date: string
+  agent: string
+  source: 'call' | 'booking' | 'callback'
+  ms: number
+}
+export type CalledPhoneIndex = Map<string, OutcomeHit>
 
-const CALLED_WORDS =
-  /\b(called|contacted|booked|voicemail|voice mail|no[\s_-]*answer|callback|call back|interested|not[\s_-]*interested|wrong[\s_-]*number|busy|completed|reached|hung up|left message)\b/i
 const MANUAL_CALLED = /^called\s*\(manual/i
 const MANUAL_NOT_CALLED = /^not[\s_-]*called\b/i
+const MANUAL_OUTCOME = /^(answered|voicemail|not[\s_-]*answered)\s*\(manual/i
 const BAD_LEAD = /^bad[\s_-]*lead\b/i
 
 function ids(value: unknown): number[] {
@@ -74,7 +95,13 @@ export function readCalledLeads(): CalledLeadState {
           if (typeof v === 'string') prev[k] = v
         }
       }
-      return { called: ids(obj.called), uncalled: ids(obj.uncalled), prev }
+      const manual: Record<string, ManualOutcome> = {}
+      if (obj.manual && typeof obj.manual === 'object' && !Array.isArray(obj.manual)) {
+        for (const [k, v] of Object.entries(obj.manual as Record<string, unknown>)) {
+          if (v === 'answered' || v === 'voicemail' || v === 'not_answered' || v === 'queue') manual[k] = v
+        }
+      }
+      return { called: ids(obj.called), uncalled: ids(obj.uncalled), prev, manual }
     }
   } catch {
     // Ignore corrupt storage.
@@ -86,7 +113,12 @@ export function writeCalledLeads(state: CalledLeadState): void {
   try {
     localStorage.setItem(
       CALLED_LEADS_KEY,
-      JSON.stringify({ called: ids(state.called), uncalled: ids(state.uncalled), prev: state.prev ?? {} }),
+      JSON.stringify({
+        called: ids(state.called),
+        uncalled: ids(state.uncalled),
+        prev: state.prev ?? {},
+        manual: state.manual ?? {},
+      }),
     )
   } catch {
     // Storage full or blocked; state still lives in memory for this session.
@@ -98,22 +130,6 @@ function phone10(value: string): string {
   return p.length === 10 ? p : ''
 }
 
-function outcomeFromNotes(notes: string): string {
-  const m = /outcome=([^;]+)/i.exec(notes ?? '')
-  return m ? m[1].trim() : ''
-}
-
-function prettyOutcome(raw: string): string {
-  const v = (raw ?? '').trim()
-  if (!v) return ''
-  if (/^completed/i.test(v)) return 'Answered'
-  if (/voicemail/i.test(v)) return 'Voicemail'
-  if (/no[\s_-]*answer/i.test(v)) return 'No answer'
-  if (/busy/i.test(v)) return 'Busy'
-  if (/fail|error/i.test(v)) return 'Failed'
-  return v.replace(/_/g, ' ')
-}
-
 function stampMs(raw: string): number {
   if (!raw) return 0
   // Baserow Recorded_At is UTC without a zone suffix.
@@ -122,47 +138,58 @@ function stampMs(raw: string): number {
   return Number.isNaN(ms) ? 0 : ms
 }
 
-/** Phones reached by any non-test call / booking / callback, with the latest outcome + date. */
+function isOutbound(row: BaserowRow): boolean {
+  return /outbound/i.test(field(row, 'Direction', 'direction'))
+}
+
+/**
+ * Latest non-test outbound call per lead phone (with its outcome), plus booking / callback
+ * matches for phones with no outbound call.
+ */
 export function buildCalledPhoneIndex(
   recordings: BaserowRow[],
   bookings: BaserowRow[] = [],
   callbacks: BaserowRow[] = [],
 ): CalledPhoneIndex {
   const index: CalledPhoneIndex = new Map()
-  const add = (row: BaserowRow, source: CalledHit['source']) => {
-    if (isTestRow(row)) return
+  for (const row of recordings) {
+    if (isTestRow(row) || !isOutbound(row)) continue
     const phone = phone10(rowPhone(row))
-    if (!phone) return
-    const date = field(row, 'Recorded_At', 'Created_At', 'Timestamp', 'Scheduled_At', 'Date')
-    let outcome = ''
-    if (source === 'call') {
-      outcome = prettyOutcome(outcomeFromNotes(field(row, 'Notes', 'notes')) || field(row, 'Status', 'Outcome'))
-      if (!outcome) outcome = /inbound/i.test(field(row, 'Direction')) ? 'Inbound call' : 'Called'
-    } else if (source === 'booking') {
-      outcome = 'Booked'
-    } else {
-      outcome = 'Callback'
+    if (!phone) continue
+    const date = field(row, 'Recorded_At', 'recorded_at', 'Timestamp', 'Created_At')
+    const hit: OutcomeHit = {
+      outcome: classifyCallOutcome(row),
+      date,
+      agent: field(row, 'Agent', 'agent'),
+      source: 'call',
+      ms: stampMs(date) || row.id,
     }
-    const hit: CalledHit = { outcome, date, agent: field(row, 'Agent'), source }
     const prev = index.get(phone)
-    // Prefer real calls over bookings/callbacks; otherwise keep the latest.
-    if (!prev) index.set(phone, hit)
-    else if (prev.source !== 'call' && source === 'call') index.set(phone, hit)
-    else if (prev.source === source || prev.source !== 'call') {
-      if (stampMs(date) >= stampMs(prev.date)) index.set(phone, hit)
-    }
+    if (!prev || prev.source !== 'call' || hit.ms >= prev.ms) index.set(phone, hit)
   }
-  for (const row of recordings) add(row, 'call')
-  for (const row of bookings) add(row, 'booking')
-  for (const row of callbacks) add(row, 'callback')
+  const addOther = (row: BaserowRow, source: 'booking' | 'callback') => {
+    if (isTestRow(row)) return
+    if (/ignored/i.test(field(row, 'Status', 'status'))) return
+    const phone = phone10(rowPhone(row))
+    if (!phone || index.has(phone)) return
+    index.set(phone, {
+      outcome: 'answered',
+      date: field(row, 'Created_At', 'Scheduled_At', 'Timestamp', 'Date'),
+      agent: field(row, 'Agent'),
+      source,
+      ms: 0,
+    })
+  }
+  for (const row of bookings) addOther(row, 'booking')
+  for (const row of callbacks) addOther(row, 'callback')
   return index
 }
 
 const STATUS_FIELDS = [
-  'War_Status',
-  'war_status',
   'Kelly_Status',
   'kelly_status',
+  'War_Status',
+  'war_status',
   'Status',
   'status',
   'Call_Status',
@@ -173,57 +200,86 @@ const STATUS_FIELDS = [
   'call_outcome',
 ]
 
-/** Status text on the lead row that means it was called ('' when none). */
-export function leadCalledStatus(row: BaserowRow): string {
-  for (const key of STATUS_FIELDS) {
-    const v = field(row, key).trim()
-    if (!v || MANUAL_NOT_CALLED.test(v) || BAD_LEAD.test(v)) continue
-    if (MANUAL_CALLED.test(v) || CALLED_WORDS.test(v)) return v
+function manualOutcomeFromWarStatus(row: BaserowRow): ManualOutcome | '' {
+  const v = leadWarStatus(row)
+  if (MANUAL_NOT_CALLED.test(v)) return 'queue'
+  if (MANUAL_CALLED.test(v)) return 'answered'
+  const m = MANUAL_OUTCOME.exec(v)
+  if (m) {
+    const k = m[1].toLowerCase()
+    if (k === 'answered') return 'answered'
+    if (k === 'voicemail') return 'voicemail'
+    return 'not_answered'
   }
-  if (field(row, 'Last_Called', 'last_called', 'Last_Call', 'Called_At').trim()) return 'Called'
   return ''
 }
 
-function manualNotCalled(row: BaserowRow): boolean {
-  return MANUAL_NOT_CALLED.test(leadWarStatus(row))
+/** Explicit outcome written on the lead's status columns, and whether any column says it was dialed. */
+function leadStatusOutcome(row: BaserowRow): { outcome: CallOutcome | ''; dialed: boolean } {
+  let dialed = false
+  let outcome: CallOutcome | '' = ''
+  for (const key of STATUS_FIELDS) {
+    const v = field(row, key).trim()
+    if (!v || BAD_LEAD.test(v) || MANUAL_NOT_CALLED.test(v)) continue
+    if (/\(manual/i.test(v)) continue
+    const s = statusOutcome(v)
+    if (s === 'called') dialed = true
+    else if (s && !outcome) outcome = s
+  }
+  if (field(row, 'Last_Called', 'last_called', 'Last_Call', 'Called_At').trim()) dialed = true
+  return { outcome, dialed }
 }
 
-export function leadCalledInfo(row: BaserowRow, index: CalledPhoneIndex, state: CalledLeadState): CalledInfo {
-  const none: CalledInfo = { called: false, reason: '', outcome: '', date: '', agent: '' }
+function info(
+  outcome: LeadOutcome,
+  reason: LeadOutcomeInfo['reason'],
+  detail: string,
+  hit?: OutcomeHit,
+): LeadOutcomeInfo {
+  return {
+    outcome,
+    called: outcome !== 'never',
+    reason,
+    detail,
+    date: hit?.date ?? '',
+    agent: hit?.agent ?? '',
+  }
+}
+
+export function leadOutcomeInfo(row: BaserowRow, index: CalledPhoneIndex, state: CalledLeadState): LeadOutcomeInfo {
   const phone = leadPhoneKey(row)
   const hit = phone ? index.get(phone) : undefined
-  const status = leadCalledStatus(row)
+  const id = String(row.id)
 
-  if (state.uncalled.includes(row.id)) return none
-  if (state.called.includes(row.id)) {
-    return { called: true, reason: 'manual', outcome: hit?.outcome || 'Marked called', date: hit?.date ?? '', agent: hit?.agent ?? '' }
+  // 1. Manual choices.
+  const localManual: ManualOutcome | '' =
+    state.manual?.[id] ?? (state.called.includes(row.id) ? 'answered' : state.uncalled.includes(row.id) ? 'queue' : '')
+  const manual = localManual || manualOutcomeFromWarStatus(row)
+  if (manual === 'queue') return info('never', 'manual', 'Returned to queue')
+  if (manual) return info(manual, 'manual', OUTCOME_LABEL[manual], hit)
+
+  // 2. Explicit outcome on the lead's status columns.
+  const st = leadStatusOutcome(row)
+  if (st.outcome) return info(st.outcome, hit ? hit.source : 'status', OUTCOME_LABEL[st.outcome], hit)
+
+  // 3./4. Latest outbound call, or booking / callback.
+  if (hit) {
+    if (hit.outcome === 'called') return info('not_answered', hit.source, 'Called', hit)
+    return info(hit.outcome, hit.source, OUTCOME_LABEL[hit.outcome], hit)
   }
-  if (MANUAL_CALLED.test(leadWarStatus(row))) {
-    return { called: true, reason: 'manual', outcome: hit?.outcome || 'Marked called', date: hit?.date ?? '', agent: hit?.agent ?? '' }
-  }
-  if (manualNotCalled(row)) return none
-  if (status) {
-    return {
-      called: true,
-      reason: hit ? hit.source : 'status',
-      outcome: hit?.outcome || prettyOutcome(status.replace(/\(manual[^)]*\)/i, '').trim()),
-      date: hit?.date ?? '',
-      agent: hit?.agent ?? '',
-    }
-  }
-  if (hit) return { called: true, reason: hit.source, outcome: hit.outcome, date: hit.date, agent: hit.agent }
-  return none
+
+  // 5. Dialed, outcome unknown -> Not Answered so it can be re-called.
+  if (st.dialed) return info('not_answered', 'status', 'Called')
+  return info('never', '', '')
 }
 
-export function isLeadCalled(lead: BaserowRow, calledPhones: CalledPhoneIndex | Set<string>, state?: CalledLeadState): boolean {
-  const index: CalledPhoneIndex =
-    calledPhones instanceof Set
-      ? new Map([...calledPhones].map((p) => [p, { outcome: '', date: '', agent: '', source: 'call' as const }]))
-      : calledPhones
-  return leadCalledInfo(lead, index, state ?? EMPTY_CALLED_LEADS).called
+/** Kept for compatibility: a lead counts as "called" when it has been dialed at least once. */
+export function leadCalledInfo(row: BaserowRow, index: CalledPhoneIndex, state: CalledLeadState) {
+  const o = leadOutcomeInfo(row, index, state)
+  return { called: o.called, reason: o.reason, outcome: o.detail, date: o.date, agent: o.agent }
 }
 
-/** Short PT date for the Called badge, e.g. "Dec 21". */
+/** Short PT date for badges, e.g. "Dec 21". */
 export function calledDateLabel(raw: string): string {
   const ms = stampMs(raw)
   if (!ms) return ''
@@ -236,50 +292,49 @@ function without(list: number[], id: number): number[] {
   return list.filter((v) => v !== id)
 }
 
-export function markCalledLocal(state: CalledLeadState, row: BaserowRow): CalledLeadState {
-  const prev = { ...state.prev }
-  const current = leadWarStatus(row)
-  if (!(String(row.id) in prev) && !MANUAL_CALLED.test(current)) prev[String(row.id)] = current
+/** Record a manual outcome on this device. */
+export function setManualOutcomeLocal(state: CalledLeadState, row: BaserowRow, outcome: ManualOutcome): CalledLeadState {
+  const manual = { ...(state.manual ?? {}) }
+  manual[String(row.id)] = outcome
   return {
-    called: [...without(state.called, row.id), row.id],
+    called: without(state.called, row.id),
     uncalled: without(state.uncalled, row.id),
-    prev,
+    prev: { ...state.prev },
+    manual,
   }
+}
+
+export function markCalledLocal(state: CalledLeadState, row: BaserowRow): CalledLeadState {
+  return setManualOutcomeLocal(state, row, 'answered')
 }
 
 export function unmarkCalledLocal(state: CalledLeadState, row: BaserowRow): CalledLeadState {
-  const prev = { ...state.prev }
-  delete prev[String(row.id)]
-  return {
-    called: without(state.called, row.id),
-    uncalled: [...without(state.uncalled, row.id), row.id],
-    prev,
-  }
+  return setManualOutcomeLocal(state, row, 'queue')
 }
 
-/** War_Status to PATCH when marking Called (null = leave Baserow alone, e.g. Bad Lead). */
-export function warStatusForMarkCalled(row: BaserowRow, now = new Date()): string | null {
+const MANUAL_LABEL: Record<ManualOutcome, string> = {
+  answered: 'Answered',
+  voicemail: 'Voicemail',
+  not_answered: 'Not Answered',
+  queue: NOT_CALLED_VALUE,
+}
+
+/** War_Status to PATCH for a manual outcome (null = leave Baserow alone, e.g. Bad Lead). */
+export function warStatusForManualOutcome(row: BaserowRow, outcome: ManualOutcome, now = new Date()): string | null {
   const current = leadWarStatus(row)
   if (BAD_LEAD.test(current)) return null
-  if (MANUAL_CALLED.test(current)) return null
-  return CALLED_VALUE + ' (manual ' + pacificDateKey(now) + ')'
+  return MANUAL_LABEL[outcome] + ' (manual ' + pacificDateKey(now) + ')'
 }
 
-/** War_Status to PATCH when unmarking (null = leave Baserow alone). */
+export function warStatusForMarkCalled(row: BaserowRow, now = new Date()): string | null {
+  return warStatusForManualOutcome(row, 'answered', now)
+}
+
 export function warStatusForUnmark(
-  state: CalledLeadState,
+  _state: CalledLeadState,
   row: BaserowRow,
-  index: CalledPhoneIndex,
+  _index: CalledPhoneIndex,
   now = new Date(),
 ): string | null {
-  const current = leadWarStatus(row)
-  if (BAD_LEAD.test(current)) return null
-  const saved = state.prev[String(row.id)]
-  let base = typeof saved === 'string' ? saved : MANUAL_CALLED.test(current) ? '' : current
-  if (MANUAL_CALLED.test(base) || MANUAL_NOT_CALLED.test(base)) base = ''
-  // Would the lead still read as Called without any manual mark (call/booking match or bot status)?
-  const phone = leadPhoneKey(row)
-  const stillCalledByData = Boolean((phone && index.get(phone)) || leadCalledStatus({ ...row, War_Status: base }))
-  if (!stillCalledByData) return base
-  return (base ? base + ' · ' : '') + NOT_CALLED_VALUE + ' (manual ' + pacificDateKey(now) + ')'
+  return warStatusForManualOutcome(row, 'queue', now)
 }

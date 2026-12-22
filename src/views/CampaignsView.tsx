@@ -24,6 +24,7 @@ import {
   type CallTag,
   type CallTags,
 } from '../lib/campaigns'
+import { classifyCallOutcome, type CallOutcome } from '../lib/callOutcome'
 import type { BaserowRow } from '../types'
 import { contactNameFor, rowPhone, type ContactMap } from '../lib/contacts'
 import { BusinessNameLine, type BusinessEditHandler, type BusinessOverrides } from '../components/BusinessName'
@@ -289,9 +290,9 @@ function toInt(value: string): number {
 
 const PAGE_SIZE = 25
 
-type CallFilter = 'prospects' | 'interested' | 'all'
+type CallFilter = 'prospects' | 'interested' | 'all' | CallOutcome
 
-type TaggedCall = { row: BaserowRow; bucket: CallBucket; manual: boolean }
+type TaggedCall = { row: BaserowRow; bucket: CallBucket; manual: boolean; outcome: CallOutcome }
 
 function BucketPill({ bucket, manual }: { bucket: CallBucket; manual: boolean }) {
   if (bucket === 'other') return null
@@ -303,6 +304,25 @@ function BucketPill({ bucket, manual }: { bucket: CallBucket; manual: boolean })
     <span className={'inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ' + tone}>
       {bucket === 'prospect' ? '★ Prospect' : '◆ Interested'}
       {manual ? ' · you' : ''}
+    </span>
+  )
+}
+
+const OUTCOME_BADGE: Record<CallOutcome, { label: string; tone: string }> = {
+  answered: { label: 'Answered', tone: 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200' },
+  voicemail: { label: 'Voicemail', tone: 'border-amber-400/60 bg-amber-400/15 text-amber-200' },
+  not_answered: { label: 'Not Answered', tone: 'border-slate-400/50 bg-slate-500/20 text-slate-200' },
+}
+
+function OutcomeBadge({ outcome }: { outcome: CallOutcome }) {
+  const b = OUTCOME_BADGE[outcome]
+  return (
+    <span
+      data-testid="call-outcome-badge"
+      data-outcome={outcome}
+      className={'inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ' + b.tone}
+    >
+      {b.label}
     </span>
   )
 }
@@ -327,7 +347,7 @@ function OutboundCallCard({
   onMarkBadLeadCall?: (row: BaserowRow) => void
   onRestoreBadLeadCall?: (row: BaserowRow) => void
 }) {
-  const { row, bucket, manual } = call
+  const { row, bucket, manual, outcome } = call
   const source = recordingSource(row)
   const notes = parseCallNotes(field(row, 'Summary', 'summary', 'Notes', 'notes'))
   const status = notes.outcome || field(row, 'Status', 'status')
@@ -359,6 +379,7 @@ function OutboundCallCard({
           <p className="text-xs text-zinc-500">{formatTimestamp(field(row, 'Timestamp', 'timestamp', 'Recorded_At', 'recorded_at'))}</p>
         </div>
         <div className="flex flex-col items-end gap-1">
+          <OutcomeBadge outcome={outcome} />
           <BucketPill bucket={bucket} manual={manual} />
           {status ? <StatusBadge value={status} /> : null}
           {isTestRow(row) ? <TestBadge /> : null}
@@ -477,17 +498,24 @@ function CampaignCard({
         row,
         bucket: effectiveCallBucket(row, bookingPhones, tags),
         manual: Boolean(tags[String(row.id)]),
+        outcome: classifyCallOutcome(row),
       })),
     [campaign.calls, bookingPhones, tags],
   )
   const counts = useMemo(() => {
     let prospects = 0
     let interested = 0
+    let answered = 0
+    let voicemail = 0
+    let not_answered = 0
     for (const c of tagged) {
       if (c.bucket === 'prospect') prospects += 1
       else if (c.bucket === 'interested') interested += 1
+      if (c.outcome === 'answered') answered += 1
+      else if (c.outcome === 'voicemail') voicemail += 1
+      else not_answered += 1
     }
-    return { prospects, interested, all: tagged.length }
+    return { prospects, interested, answered, voicemail, not_answered, all: tagged.length }
   }, [tagged])
 
   const q = query.trim().toLowerCase()
@@ -496,6 +524,7 @@ function CampaignCard({
     return tagged.filter((c) => {
       if (filter === 'prospects' && c.bucket !== 'prospect') return false
       if (filter === 'interested' && c.bucket !== 'interested') return false
+      if ((filter === 'answered' || filter === 'voicemail' || filter === 'not_answered') && c.outcome !== filter) return false
       if (!q) return true
       const text = searchText(c.row, contacts)
       if (text.includes(q)) return true
@@ -510,16 +539,29 @@ function CampaignCard({
 
   const page = filtered.slice(0, visible)
   const left = filtered.length - page.length
-  const filterLabel = filter === 'prospects' ? 'prospect' : filter === 'interested' ? 'interested' : ''
+  const filterLabel =
+    filter === 'prospects'
+      ? 'prospect'
+      : filter === 'interested'
+        ? 'interested'
+        : filter === 'answered'
+          ? 'answered'
+          : filter === 'voicemail'
+            ? 'voicemail'
+            : filter === 'not_answered'
+              ? 'not answered'
+              : ''
 
-  const pill = (id: CallFilter, label: string, count: number, activeTone: string) => (
+  const pill = (id: CallFilter, label: string, count: number, activeTone: string, extra = 'flex-1') => (
     <button
       key={id}
       type="button"
       aria-pressed={filter === id}
       onClick={() => pickFilter(id)}
       className={
-        'min-h-11 flex-1 whitespace-nowrap rounded-full border px-2 text-sm font-semibold ' +
+        'min-h-11 rounded-full border px-2 text-sm font-semibold ' +
+        extra +
+        ' ' +
         (filter === id ? activeTone : 'border-zinc-700 bg-zinc-900 text-zinc-300')
       }
     >
@@ -545,11 +587,16 @@ function CampaignCard({
           </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-3 gap-2">
-          <HeaderCount label="Prospects" value={counts.prospects} tone="border-emerald-500/30 bg-emerald-500/10 text-emerald-200" />
-          <HeaderCount label="Interested" value={counts.interested} tone="border-amber-400/30 bg-amber-400/10 text-amber-200" />
-          <HeaderCount label="Total Calls" value={counts.all} tone="border-zinc-700 bg-zinc-950/60 text-white" />
-        </div>
+        <div className="mt-3 grid grid-cols-3 gap-2" data-testid="campaign-outcome-counts">
+          <HeaderCount label="Answered" value={counts.answered} tone="border-emerald-500/30 bg-emerald-500/10 text-emerald-200" />
+          <HeaderCount label="Voicemail" value={counts.voicemail} tone="border-amber-400/30 bg-amber-400/10 text-amber-200" />
+          <HeaderCount label="Not Answered" value={counts.not_answered} tone="border-slate-400/30 bg-slate-500/15 text-slate-200" />
+          </div>
+          <p className="mt-1.5 text-xs text-zinc-400" data-testid="campaign-outcome-line">
+            {counts.all} call{counts.all === 1 ? '' : 's'} · {counts.answered} Answered · {counts.voicemail} Voicemail ·{' '}
+            {counts.not_answered} Not Answered
+            {counts.prospects + counts.interested > 0 ? ' · ' + counts.prospects + ' prospects · ' + counts.interested + ' interested' : ''}
+          </p>
       </button>
 
       {open ? (
@@ -590,7 +637,7 @@ function CampaignCard({
         className="mt-3 flex min-h-11 w-full items-center justify-between rounded-xl border border-zinc-700 bg-zinc-900 px-3 text-sm font-semibold text-zinc-200"
       >
         <span>
-          {open ? 'Hide' : 'Show'} calls · {counts.prospects} prospect{counts.prospects === 1 ? '' : 's'} · {counts.interested} interested
+          {open ? 'Hide' : 'Show'} calls · {counts.answered} answered · {counts.voicemail} voicemail · {counts.not_answered} not answered
           {campaign.testCalls > 0 ? ' (' + campaign.testCalls + ' test)' : ''}
         </span>
         <span aria-hidden="true">{open ? '\u25b2' : '\u25bc'}</span>
@@ -604,11 +651,20 @@ function CampaignCard({
           </p>
         ) : (
           <div className="mt-3 space-y-2">
-            <div className="flex gap-1.5" role="group" aria-label="Filter campaign calls">
-              {pill('prospects', 'Prospects', counts.prospects, 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200')}
-              {pill('interested', 'Interested', counts.interested, 'border-amber-400/60 bg-amber-400/15 text-amber-200')}
-              {pill('all', 'All', counts.all, 'border-sky-400/60 bg-sky-500/20 text-sky-200')}
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4" role="group" aria-label="Filter campaign calls by outcome" data-testid="campaign-outcome-filters">
+              {pill('all', 'All', counts.all, 'border-sky-400/60 bg-sky-500/20 text-sky-200', 'whitespace-normal px-1 text-xs leading-tight sm:text-sm')}
+              {pill('answered', 'Answered', counts.answered, 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200', 'whitespace-normal px-1 text-xs leading-tight sm:text-sm')}
+              {pill('voicemail', 'Voicemail', counts.voicemail, 'border-amber-400/60 bg-amber-400/15 text-amber-200', 'whitespace-normal px-1 text-xs leading-tight sm:text-sm')}
+              {pill('not_answered', 'Not Answered', counts.not_answered, 'border-slate-400/60 bg-slate-500/25 text-slate-200', 'whitespace-normal px-1 text-xs leading-tight sm:text-sm')}
             </div>
+            {counts.interested > 0 || counts.prospects > 0 || filter === 'interested' || filter === 'prospects' ? (
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter campaign calls by interest">
+                {counts.prospects > 0 || filter === 'prospects'
+                  ? pill('prospects', '★ Prospects', counts.prospects, 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200', 'px-3 text-xs')
+                  : null}
+                {pill('interested', '◆ Interested', counts.interested, 'border-amber-400/60 bg-amber-400/15 text-amber-200', 'px-3 text-xs')}
+              </div>
+            ) : null}
 
             <input
               type="search"
@@ -618,7 +674,7 @@ function CampaignCard({
                 setQuery(e.target.value)
                 setVisible(PAGE_SIZE)
               }}
-              placeholder={'Search ' + (filter === 'all' ? 'all calls' : filter) + ' by name, phone, outcome…'}
+              placeholder={'Search ' + (filter === 'all' ? 'all calls' : filterLabel + ' calls') + ' by name, phone, outcome…'}
               aria-label="Search calls in this campaign"
               className="min-h-11 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-base text-zinc-100 outline-none ring-emerald-400/40 placeholder:text-zinc-500 focus:ring-2 sm:text-sm"
             />
@@ -640,7 +696,9 @@ function CampaignCard({
                       ? counts.interested > 0
                         ? 'No prospects yet · ' + counts.interested + ' interested'
                         : 'No prospects or interested calls yet'
-                      : 'No interested calls yet'}
+                      : filter === 'interested'
+                        ? 'No interested calls yet'
+                        : 'No ' + filterLabel + ' calls in this campaign'}
                   </p>
                   <div className="flex gap-2">
                     {filter === 'prospects' && counts.interested > 0 ? (
@@ -803,7 +861,7 @@ export function CampaignsView({
         <div>
           <h2 className="text-xl font-semibold text-white">Campaigns — Managed by War</h2>
           <p className="text-sm text-zinc-400">
-            Outbound campaigns you delegate. Each campaign opens on All calls so every recording can be played; tap Prospects or Interested to narrow down.
+            Outbound campaigns you delegate. Every call is sorted into Answered, Voicemail, or Not Answered. Each campaign opens on All calls so every recording can be played; tap a bucket to narrow down.
           </p>
         </div>
         <button

@@ -52,14 +52,12 @@ import {
   type BadLeadState,
 } from './lib/badLeads'
 import {
-  markCalledLocal,
   readCalledLeads,
-  unmarkCalledLocal,
+  setManualOutcomeLocal,
   writeCalledLeads,
-  buildCalledPhoneIndex,
-  warStatusForMarkCalled,
-  warStatusForUnmark,
+  warStatusForManualOutcome,
   type CalledLeadState,
+  type ManualOutcome,
 } from './lib/calledLeads'
 import {
   CONTACTS_EVENT,
@@ -218,32 +216,16 @@ export default function App() {
     writeCalledLeads(next)
   }
 
-  async function markLeadCalled(row: BaserowRow) {
-    saveCalledLeads(markCalledLocal(readCalledLeads(), row))
-    const value = warStatusForMarkCalled(row)
+  async function setLeadOutcome(row: BaserowRow, outcome: ManualOutcome) {
+    saveCalledLeads(setManualOutcomeLocal(readCalledLeads(), row, outcome))
+    const value = warStatusForManualOutcome(row, outcome)
     if (demo || !token || value === null) return
     await enqueueWrite(row.id, async () => {
       try {
         await updateLeadWarStatus(token, row.id, value)
         setLocalLeadWarStatus(new Set([row.id]), value)
       } catch {
-        setBadLeadNotice('Marked Called on this device. Baserow could not be updated.')
-      }
-    })
-  }
-
-  async function unmarkLeadCalled(row: BaserowRow) {
-    const before = readCalledLeads()
-    const index = buildCalledPhoneIndex(data.recordings, data.bookings, data.callbacks)
-    const value = warStatusForUnmark(before, row, index)
-    saveCalledLeads(unmarkCalledLocal(before, row))
-    if (demo || !token || value === null) return
-    await enqueueWrite(row.id, async () => {
-      try {
-        await updateLeadWarStatus(token, row.id, value)
-        setLocalLeadWarStatus(new Set([row.id]), value)
-      } catch {
-        setBadLeadNotice('Moved to Not Called on this device. Baserow could not be updated.')
+        setBadLeadNotice('Outcome saved on this device. Baserow could not be updated.')
       }
     })
   }
@@ -1596,8 +1578,7 @@ export default function App() {
             bookings={data.bookings}
             callbacks={data.callbacks}
             calledLeads={calledLeads}
-            onMarkCalled={(row) => void markLeadCalled(row)}
-            onUnmarkCalled={(row) => void unmarkLeadCalled(row)}
+            onSetLeadOutcome={(row, outcome) => void setLeadOutcome(row, outcome)}
           />
         ) : null}
         {tab === 'bills' ? <BillsView recordings={data.recordings} /> : null}
