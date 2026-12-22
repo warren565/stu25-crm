@@ -52,7 +52,7 @@ type Props = {
 }
 
 const AGENTS: CampaignAgent[] = ['Kelly', 'War', 'Team']
-const STATUSES: CampaignStatus[] = ['Planned', 'Active', 'Completed']
+const STATUSES: CampaignStatus[] = ['Pending', 'Planned', 'Completed']
 
 function AgentBadge({ agent }: { agent: string }) {
   const tone =
@@ -69,15 +69,26 @@ function AgentBadge({ agent }: { agent: string }) {
 }
 
 function CampaignStatusPill({ status }: { status: CampaignStatus }) {
-  const tone =
-    status === 'Completed'
+  const pending = status === 'Pending' || status === 'Active'
+  const tone = pending
+    ? 'border-amber-300/70 bg-amber-400/25 text-amber-100 shadow-[0_0_0_1px_rgba(251,191,36,0.25)]'
+    : status === 'Completed'
       ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-      : status === 'Active'
-        ? 'border-sky-500/40 bg-sky-500/15 text-sky-300'
-        : 'border-amber-400/50 bg-amber-400/15 text-amber-200'
+      : 'border-zinc-500/50 bg-zinc-700/40 text-zinc-200'
   return (
-    <span className={'inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ' + tone}>
-      {status}
+    <span
+      data-testid={pending ? 'campaign-status-pending' : 'campaign-status'}
+      className={
+        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide ' + tone
+      }
+    >
+      {pending ? (
+        <span className="relative flex h-2 w-2" aria-hidden="true">
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-300 opacity-75" />
+          <span className="relative inline-flex h-2 w-2 rounded-full bg-amber-300" />
+        </span>
+      ) : null}
+      {pending ? 'Pending' : status}
     </span>
   )
 }
@@ -119,7 +130,7 @@ function emptyForm(): FormValues {
   return {
     name: '',
     agent: 'Kelly',
-    status: 'Planned',
+    status: 'Pending',
     date: pacificDateKey(),
     targetCalls: '10',
     leadsGenerated: '0',
@@ -491,6 +502,7 @@ function CampaignCard({
   const [query, setQuery] = useState('')
   const [visible, setVisible] = useState(PAGE_SIZE)
   const target = campaign.targetCalls || campaign.callsMade
+  const isPending = campaign.status === 'Pending' || campaign.status === 'Active'
 
   const tagged = useMemo<TaggedCall[]>(
     () =>
@@ -593,6 +605,11 @@ function CampaignCard({
           <HeaderCount label="Not Answered" value={counts.not_answered} tone="border-slate-400/30 bg-slate-500/15 text-slate-200" />
           </div>
           <p className="mt-1.5 text-xs text-zinc-400" data-testid="campaign-outcome-line">
+            {isPending ? (
+              <span className="font-semibold text-amber-200" data-testid="campaign-pending-progress">
+                {campaign.callsMade} / {campaign.targetCalls || campaign.callsMade} calls ·{' '}
+              </span>
+            ) : null}
             {counts.all} call{counts.all === 1 ? '' : 's'} · {counts.answered} Answered · {counts.voicemail} Voicemail ·{' '}
             {counts.not_answered} Not Answered
             {counts.prospects + counts.interested > 0 ? ' · ' + counts.prospects + ' prospects · ' + counts.interested + ' interested' : ''}
@@ -645,10 +662,19 @@ function CampaignCard({
 
       {open ? (
         campaign.calls.length === 0 ? (
+          isPending ? (
+            <p
+              className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2.5 text-sm leading-6 text-amber-100"
+              data-testid="campaign-pending-empty"
+            >
+              Campaign is pending / in progress — calls and recordings will appear here as they complete.
+            </p>
+          ) : (
           <p className="mt-3 text-sm text-zinc-500">
             No outbound recordings matched yet. Calls show up here automatically once they are recorded
             {campaign.agent !== 'Team' ? ' by ' + campaign.agent : ''} on {formatCampaignDate(campaign.date)}.
           </p>
+          )
         ) : (
           <div className="mt-3 space-y-2">
             <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4" role="group" aria-label="Filter campaign calls by outcome" data-testid="campaign-outcome-filters">
@@ -807,7 +833,9 @@ export function CampaignsView({
 
   const shown = campaigns.filter((c) => agentFilter === 'all' || c.agent === agentFilter)
   // Older campaigns stay collapsed by default; only the newest campaign with calls opens.
-  const latestId = campaigns.find((c) => c.callsMade > 0)?.id
+  // A Pending campaign (in progress) opens by default so its live calls are visible; otherwise the newest with calls.
+  const latestId =
+    campaigns.find((c) => c.status === 'Pending' || c.status === 'Active')?.id ?? campaigns.find((c) => c.callsMade > 0)?.id
 
   const kpis = {
     total: campaigns.length,

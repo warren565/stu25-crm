@@ -5,7 +5,7 @@ import { pacificDateKey } from './dates'
 import { hasIgnoredStatus } from './ignored'
 
 export type CampaignAgent = 'Kelly' | 'War' | 'Team'
-export type CampaignStatus = 'Active' | 'Completed' | 'Planned'
+export type CampaignStatus = 'Pending' | 'Active' | 'Completed' | 'Planned'
 
 export type Campaign = {
   id: string
@@ -23,6 +23,12 @@ export type Campaign = {
   summary: string
   /** Explicit Baserow Call Recordings row ids. */
   callIds?: number[]
+  /**
+   * Pending campaigns only: attach this agent's outbound calls recorded on the campaign date whose
+   * Call Recordings row id is greater than this (the last row that existed when the campaign started),
+   * so earlier same-day calls from other campaigns are never pulled in.
+   */
+  startRowId?: number
   /** Match outbound calls by agent (+ date window). Defaults to the campaign agent when no callIds. */
   matchAgent?: string
   notes: string
@@ -52,7 +58,8 @@ export function normalizeAgent(value: unknown): CampaignAgent {
 
 export function normalizeStatus(value: unknown): CampaignStatus {
   const v = String(value ?? '').trim().toLowerCase()
-  if (v === 'active') return 'Active'
+  // Pending = created / queued / being run right now. "active", "running", "in_progress" all display as Pending.
+  if (['pending', 'active', 'running', 'in_progress', 'in progress', 'in-progress', 'started'].includes(v)) return 'Pending'
   if (v === 'planned') return 'Planned'
   return 'Completed'
 }
@@ -78,6 +85,7 @@ export function normalizeCampaign(raw: Partial<Campaign> & Record<string, unknow
     bookingsGenerated: num(raw.bookingsGenerated),
     summary: String(raw.summary ?? ''),
     callIds: callIds && callIds.length > 0 ? callIds : undefined,
+    startRowId: Number.isFinite(Number(raw.startRowId)) && Number(raw.startRowId) > 0 ? Number(raw.startRowId) : undefined,
     matchAgent: raw.matchAgent ? String(raw.matchAgent) : undefined,
     notes: String(raw.notes ?? ''),
   }
@@ -224,6 +232,21 @@ export function buildCampaigns(input: {
     let calls: BaserowRow[] = []
     if (c.callIds && c.callIds.length > 0) {
       calls = c.callIds.map((id) => byId.get(id)).filter((row): row is BaserowRow => Boolean(row))
+    } else if (c.status === 'Pending') {
+      // A pending campaign never falls back to "all of this agent's calls today": it takes explicit callIds,
+      // or (with startRowId) only this agent's outbound calls on its date recorded after that row.
+      if (c.startRowId) {
+        const agent = (c.matchAgent || (c.agent === 'Team' ? '' : c.agent)).toLowerCase()
+        const from = c.date
+        const to = c.endDate || c.date
+        calls = outbound.filter((row) => {
+          if (claimed.has(row.id) || row.id <= (c.startRowId ?? 0)) return false
+          if (agent && callAgent(row).toLowerCase() !== agent) return false
+          if (!from) return false
+          const d = recordedPacificDate(row)
+          return Boolean(d) && d >= from && d <= to
+        })
+      }
     } else if (c.status !== 'Planned' || c.date) {
       const agent = (c.matchAgent || (c.agent === 'Team' ? '' : c.agent)).toLowerCase()
       const from = c.date
@@ -269,7 +292,7 @@ export function buildCampaigns(input: {
   }
 
   views.sort((a, b) => {
-    const rank = (s: CampaignStatus) => (s === 'Active' ? 0 : s === 'Planned' ? 1 : 2)
+    const rank = (s: CampaignStatus) => (s === 'Pending' || s === 'Active' ? 0 : s === 'Planned' ? 1 : 2)
     if (rank(a.status) !== rank(b.status)) return rank(a.status) - rank(b.status)
     if (a.sortKey !== b.sortKey) return a.sortKey < b.sortKey ? 1 : -1
     return a.name.localeCompare(b.name)
