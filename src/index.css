@@ -38,3 +38,22 @@ select {
     padding-bottom: 2rem;
   }
 }
+
+@keyframes live-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.live-progress-shimmer {
+  animation: live-shimmer 2.1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-progress-shimmer {
+    animation: none;
+  }
+}

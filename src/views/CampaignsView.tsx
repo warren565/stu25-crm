@@ -28,7 +28,7 @@ import {
   type CallTag,
   type CallTags,
 } from '../lib/campaigns'
-import { classifyCallOutcome, type CallOutcome } from '../lib/callOutcome'
+import { classifyCallOutcome, OUTCOME_LABEL, type CallOutcome } from '../lib/callOutcome'
 import {
   buildCalledPhoneIndex,
   EMPTY_CALLED_LEADS,
@@ -53,6 +53,7 @@ type Props = {
   seed?: Campaign[]
   lastUpdated?: Date | null
   live?: boolean
+  pollSec?: number
   recordings: BaserowRow[]
   bookings: BaserowRow[]
   hideTest?: boolean
@@ -793,6 +794,228 @@ function searchText(row: BaserowRow, contacts: ContactMap): string {
     .toLowerCase()
 }
 
+function formatRelativeAge(lastUpdated: Date | null, nowMs: number): string {
+  if (!lastUpdated) return 'syncing…'
+  const sec = Math.max(0, Math.floor((nowMs - lastUpdated.getTime()) / 1000))
+  if (sec < 2) return 'Updated just now'
+  if (sec < 60) return `Updated ${sec}s ago`
+  const min = Math.floor(sec / 60)
+  return `Updated ${min}m ago`
+}
+
+function formatShortTime(row: BaserowRow): string {
+  const t = recordedTime(row)
+  if (t == null) return ''
+  return new Date(t).toLocaleTimeString('en-US', {
+    timeZone: 'America/Los_Angeles',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
+function latestCallTickerText(
+  row: BaserowRow,
+  allCalls: BaserowRow[],
+  contacts: ContactMap,
+  businessOverrides: BusinessOverrides,
+): string {
+  const notes = parseCallNotes(field(row, 'Summary', 'summary', 'Notes', 'notes'))
+  let title = callTitle(row, notes, contacts)
+  const phoneDigits = rowPhone(row).replace(/\D/g, '').slice(-10)
+  if (phoneDigits) {
+    const override = businessOverrides[phoneDigits]
+    if (override) {
+      title = override
+    } else if (/^\+?\d[\d\s()\-]{6,}$/.test(title) || /^(?:Outbound|Inbound) Call\b/i.test(title) || title === 'Unknown caller') {
+      // Companion vm_drop rows sometimes omit Business_Name; borrow it from the primary call on the same phone.
+      const peer = allCalls.find((r) => {
+        if (r.id === row.id) return false
+        const p = rowPhone(r).replace(/\D/g, '').slice(-10)
+        return p === phoneDigits && Boolean(field(r, 'Business_Name', 'business_name', 'Caller_Name', 'caller_name', 'Name', 'name').trim())
+      })
+      if (peer) {
+        const peerNotes = parseCallNotes(field(peer, 'Summary', 'summary', 'Notes', 'notes'))
+        title = callTitle(peer, peerNotes, contacts)
+      }
+    }
+  }
+  const outcome = OUTCOME_LABEL[classifyCallOutcome(row)]
+  const vm = isVmDroppedCall(row) ? ' · VM Dropped' : ''
+  const when = formatShortTime(row)
+  return `${title} · ${outcome}${vm}${when ? ' · ' + when : ''}`
+}
+
+function CampaignLiveProgressBar({
+  campaign,
+  lastUpdated,
+  live,
+  pollSec,
+  nowMs,
+  contacts,
+  businessOverrides,
+}: {
+  campaign: CampaignView
+  lastUpdated: Date | null
+  live: boolean
+  pollSec: number
+  nowMs: number
+  contacts: ContactMap
+  businessOverrides: BusinessOverrides
+}) {
+  const lp = campaign.liveProgress
+  const isPending = campaign.status === 'Pending' || campaign.status === 'Active'
+  const isFinalizing = campaign.status === 'Finalizing'
+  const isCompleted = campaign.status === 'Completed'
+
+  if (!isPending && !isFinalizing && !isCompleted) return null
+
+  if (isCompleted) {
+    const recText =
+      lp.recordingsExpected > 0
+        ? ` · ${lp.recordingsUploaded} / ${lp.recordingsExpected} Drive recording${lp.recordingsExpected === 1 ? '' : 's'}`
+        : campaign.playable > 0
+          ? ` · ${campaign.playable} playable recording${campaign.playable === 1 ? '' : 's'}`
+          : ''
+    return (
+      <div
+        className="mt-3 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2"
+        data-testid="campaign-completed-progress"
+        data-stage="completed"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
+          <span className="inline-flex items-center gap-1.5 font-medium text-emerald-200">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" aria-hidden="true" />
+            Completed · {lp.primaryCalls} / {lp.targetCalls || lp.primaryCalls} leads{recText}
+          </span>
+          <span className="font-semibold tabular-nums text-emerald-300">100%</span>
+        </div>
+        <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-emerald-950/80">
+          <div className="h-full w-full rounded-full bg-emerald-400/90" />
+        </div>
+      </div>
+    )
+  }
+
+  const barWidth = Math.max(isPending ? 6 : 10, Math.min(100, lp.percent))
+  const latestText = lp.latestCall ? latestCallTickerText(lp.latestCall, campaign.calls, contacts, businessOverrides) : null
+  const ageText = formatRelativeAge(lastUpdated, nowMs)
+
+  return (
+    <div
+      className={
+        'mt-3 rounded-xl border p-3 ' +
+        (isPending
+          ? 'border-amber-400/35 bg-gradient-to-br from-amber-500/12 via-zinc-900/90 to-zinc-950/90'
+          : 'border-indigo-400/40 bg-gradient-to-br from-indigo-500/15 via-zinc-900/90 to-zinc-950/90')
+      }
+      data-testid="campaign-live-progress"
+      data-stage={isPending ? 'pending' : 'finalizing'}
+      data-percent={lp.percent}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <div
+          className={
+            'flex min-w-0 items-center gap-2 text-xs font-semibold sm:text-sm ' +
+            (isPending ? 'text-amber-100' : 'text-indigo-100')
+          }
+          data-testid={isFinalizing ? 'campaign-finalizing-banner' : 'campaign-pending-banner'}
+        >
+          <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+            <span
+              className={
+                'absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ' +
+                (isPending ? 'bg-emerald-400' : 'bg-sky-400')
+              }
+            />
+            <span
+              className={
+                'relative inline-flex h-2.5 w-2.5 rounded-full ' +
+                (isPending ? 'bg-emerald-400' : 'bg-sky-400')
+              }
+            />
+          </span>
+          <span className="truncate">
+            {isPending ? 'Live · ' : 'Finalizing · '}
+            {lp.stageLabel}
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <span
+            className={
+              'rounded-full border px-2 py-0.5 text-xs font-bold tabular-nums ' +
+              (isPending
+                ? 'border-amber-400/40 bg-amber-400/15 text-amber-200'
+                : 'border-indigo-400/40 bg-indigo-400/15 text-indigo-200')
+            }
+          >
+            {lp.percent}%
+          </span>
+        </div>
+      </div>
+
+      {/* Animated live transmission progress bar */}
+      <div
+        className="mt-2.5 h-2.5 w-full overflow-hidden rounded-full bg-zinc-800/95 ring-1 ring-inset ring-white/5"
+        role="progressbar"
+        aria-valuenow={lp.percent}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label={lp.stageLabel}
+      >
+        <div
+          className={
+            'relative h-full overflow-hidden rounded-full transition-[width] duration-700 ease-out ' +
+            (isPending
+              ? 'bg-gradient-to-r from-amber-400 via-emerald-400 to-emerald-300'
+              : 'bg-gradient-to-r from-indigo-500 via-sky-400 to-indigo-300')
+          }
+          style={{ width: barWidth + '%' }}
+        >
+          <span
+            className="live-progress-shimmer pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent"
+            aria-hidden="true"
+          />
+        </div>
+      </div>
+
+      {/* Compact 3-stage pipeline trail */}
+      <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-medium">
+        <span className={isPending ? 'text-amber-200' : 'text-emerald-300'}>
+          {isPending ? '●' : '✓'} Dialing ({lp.primaryCalls}/{lp.targetCalls || lp.primaryCalls})
+        </span>
+        <span className="text-zinc-600" aria-hidden="true">
+          →
+        </span>
+        <span className={isFinalizing ? 'text-indigo-200' : 'text-zinc-500'}>
+          {isFinalizing ? '●' : '○'} Drive Sync
+          {lp.recordingsExpected > 0 ? ` (${lp.recordingsUploaded}/${lp.recordingsExpected})` : ''}
+        </span>
+        <span className="text-zinc-600" aria-hidden="true">
+          →
+        </span>
+        <span className="text-zinc-500">○ Completed</span>
+      </div>
+
+      {/* Latest call ticker + live sync heartbeat */}
+      <div className="mt-2 flex flex-col gap-1 border-t border-white/10 pt-2 text-[11px] sm:flex-row sm:items-center sm:justify-between">
+        <p className="min-w-0 truncate text-zinc-200" data-testid="campaign-live-ticker">
+          {latestText ? (
+            <>
+              <span className="font-semibold text-zinc-400">Latest: </span>
+              {latestText}
+            </>
+          ) : (
+            <span className="text-zinc-400">Waiting for first call result from dialer…</span>
+          )}
+        </p>
+        <span className="shrink-0 text-zinc-400 tabular-nums" data-testid="campaign-live-heartbeat">
+          {live ? `Live · syncing every ${pollSec}s · ${ageText}` : `Demo · ${ageText}`}
+        </span>
+      </div>
+    </div>
+  )
+}
+
 function CampaignCard({
   campaign,
   open,
@@ -810,6 +1033,10 @@ function CampaignCard({
   outcomeScope = 'all',
   recallStates,
   onRecall,
+  lastUpdated = null,
+  live = true,
+  pollSec = 8,
+  nowMs = Date.now(),
 }: {
   campaign: CampaignView
   open: boolean
@@ -830,6 +1057,10 @@ function CampaignCard({
   /** Re-call state per answered call row id. */
   recallStates?: Map<number, RecallCallState>
   onRecall?: (calls: BaserowRow[], agent: CampaignAgent) => Promise<RecallResult>
+  lastUpdated?: Date | null
+  live?: boolean
+  pollSec?: number
+  nowMs?: number
 }) {
   // Open on All so every call in the campaign (and its recording) is visible right away.
   const [filter, setFilter] = useState<CallFilter>('all')
@@ -956,15 +1187,15 @@ function CampaignCard({
           </div>
         </div>
 
-        {isFinalizing ? (
-          <p
-            className="mt-3 flex items-center gap-2 rounded-xl border border-indigo-400/40 bg-indigo-500/10 px-3 py-2 text-sm leading-6 text-indigo-100"
-            data-testid="campaign-finalizing-banner"
-          >
-            <span className="inline-flex h-2 w-2 shrink-0 animate-pulse rounded-full bg-indigo-300" aria-hidden="true" />
-            Calling finished — uploading recordings to Google Drive and finalizing CRM records…
-          </p>
-        ) : null}
+        <CampaignLiveProgressBar
+          campaign={campaign}
+          lastUpdated={lastUpdated}
+          live={live}
+          pollSec={pollSec}
+          nowMs={nowMs}
+          contacts={contacts}
+          businessOverrides={businessOverrides}
+        />
 
         <div className="mt-3 grid grid-cols-3 gap-2" data-testid="campaign-outcome-counts">
           <HeaderCount label="Answered" value={counts.answered} tone="border-emerald-500/30 bg-emerald-500/10 text-emerald-200" />
@@ -1221,6 +1452,7 @@ export function CampaignsView({
   seed,
   lastUpdated = null,
   live = true,
+  pollSec = 10,
   contacts = {},
   businessOverrides = {},
   onEditBusiness,
@@ -1275,6 +1507,14 @@ export function CampaignsView({
     () => buildCampaigns({ recordings, bookings, hideTest, state, seed }),
     [recordings, bookings, hideTest, state, seed],
   )
+  const anyLive = useMemo(() => campaigns.some(isLiveStatus), [campaigns])
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    if (!anyLive) return
+    setNowMs(Date.now())
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [anyLive, lastUpdated])
   const bookingPhones = useMemo(() => bookingPhoneSet(bookings), [bookings])
   // Re-call state of every answered campaign call (matched to its Las Vegas Leads row).
   const recallStates = useMemo<Map<number, RecallCallState> | undefined>(() => {
@@ -1396,7 +1636,7 @@ export function CampaignsView({
         <div>
           <h2 className="text-xl font-semibold text-white">Campaigns — Managed by War</h2>
           <div className="mt-1">
-            <LiveIndicator lastUpdated={lastUpdated} live={live} />
+            <LiveIndicator lastUpdated={lastUpdated} live={live} pollSec={anyLive ? 8 : pollSec} />
           </div>
           <p className="text-sm text-zinc-400">
             Outbound campaigns you delegate. Every call is sorted into Answered, Voicemail, or Not Answered. Each campaign opens on All calls so every recording can be played; tap a bucket to narrow down.
@@ -1620,6 +1860,10 @@ export function CampaignsView({
               isBadLeadCall={isBadLeadCall}
               onMarkBadLeadCall={onMarkBadLeadCall}
               onRestoreBadLeadCall={onRestoreBadLeadCall}
+              lastUpdated={lastUpdated}
+              live={live}
+              pollSec={anyLive ? 8 : pollSec}
+              nowMs={nowMs}
               recallStates={recallStates}
               onRecall={onRecallCalls}
             />

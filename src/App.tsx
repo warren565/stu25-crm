@@ -128,7 +128,8 @@ import {
 } from './types'
 import { BillsView } from './views/BillsView'
 import { CampaignsView } from './views/CampaignsView'
-import { LIVE_POLL_MS, refreshLiveCampaignSeed, useLiveCampaignSeed } from './lib/liveCampaigns'
+import { LIVE_CAMPAIGN_ACTIVE_POLL_MS, LIVE_POLL_MS, refreshLiveCampaignSeed, useLiveCampaignSeed } from './lib/liveCampaigns'
+import { buildCampaigns, readCampaignsState } from './lib/campaigns'
 import { syncContactsWithBaserow } from './lib/contactsRemote'
 import { BookingsView } from './views/BookingsView'
 import { CalendarView } from './views/CalendarView'
@@ -1063,7 +1064,22 @@ export default function App() {
     void refreshLiveCampaignSeed()
   }, [])
 
-  // Always-on silent 10-second background refresh (live mode only, no toggle).
+  // Detect whether any campaign is currently Pending or Finalizing (including auto-derived status)
+  // so background polling speeds up to 8s while live dialing / Drive uploads are underway.
+  const hasLiveCampaign = useMemo(() => {
+    const { campaigns } = buildCampaigns({
+      recordings: data.recordings,
+      bookings: data.bookings,
+      hideTest,
+      state: readCampaignsState(),
+      seed: campaignSeed,
+    })
+    return campaigns.some((c) => c.status === 'Pending' || c.status === 'Active' || c.status === 'Finalizing')
+  }, [data.recordings, data.bookings, hideTest, campaignSeed])
+
+  const livePollMs = hasLiveCampaign ? LIVE_CAMPAIGN_ACTIVE_POLL_MS : LIVE_POLL_MS
+
+  // Always-on silent background refresh (8s during active campaigns, 10s otherwise; live mode only).
   useEffect(() => {
     if (demo || !token) return
     const isEditing = () => {
@@ -1086,7 +1102,7 @@ export default function App() {
       void syncContactsWithBaserow(token)
       window.dispatchEvent(new Event(SILENT_REFRESH_EVENT))
     }
-    const id = window.setInterval(tick, LIVE_POLL_MS)
+    const id = window.setInterval(tick, livePollMs)
     // Run a deferred refresh shortly after Warren finishes inline editing.
     const onFocusOut = () => {
       if (!silentRefreshDeferred.current) return
@@ -1104,7 +1120,7 @@ export default function App() {
       document.removeEventListener('focusout', onFocusOut)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [demo, loadLive, token])
+  }, [demo, loadLive, token, livePollMs])
 
   // Returning to the CRM (iPhone Safari app/tab switch, bfcache restore, window focus):
   // refresh silently right away, debounced 2s so visibilitychange + focus + pageshow fire once.
@@ -1753,6 +1769,7 @@ export default function App() {
             seed={campaignSeed}
             lastUpdated={lastSync}
             live={!demo}
+            pollSec={Math.round(livePollMs / 1000)}
             recordings={data.recordings}
             bookings={activeData.bookings}
             hideTest={hideTest}

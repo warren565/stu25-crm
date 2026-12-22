@@ -100,6 +100,27 @@ export function normalizeCampaign(raw: Partial<Campaign> & Record<string, unknow
 }
 
 const VM_DROPPED_RE = /\bvm_dropped\b/i
+const VM_COMPANION_RE = /\b(?:outcome\s*=\s*vm_drop(?:ped|_completed)?|vm_agent\s*=)\b/i
+const TWILIO_REC_RE = /\btwilio_recording\s*=\s*(RE[a-zA-Z0-9]+)/i
+const DRIVE_URL_RE = /^https?:\/\/(?:drive\.google\.com|docs\.google\.com)\//i
+
+/** True when a Baserow 1398839 row is a companion vm_drop.py call (not a primary campaign lead dial). */
+export function isVmDropCompanionRow(row: BaserowRow): boolean {
+  const notes = field(row, 'Summary', 'summary', 'Notes', 'notes')
+  return VM_COMPANION_RE.test(notes)
+}
+
+/** True when a primary call row recorded a Twilio Recording SID (RE...) expected on Google Drive. */
+export function hasTwilioRecordingSid(row: BaserowRow): boolean {
+  const notes = field(row, 'Summary', 'summary', 'Notes', 'notes')
+  return TWILIO_REC_RE.test(notes)
+}
+
+/** True when a call row already has a verified Google Drive Recording_URL in Baserow. */
+export function hasDriveRecordingUrl(row: BaserowRow): boolean {
+  const url = field(row, 'Recording_URL', 'recording_url', 'Audio_URL', 'Drive_URL', 'Public_URL', 'URL').trim()
+  return DRIVE_URL_RE.test(url)
+}
 
 /** True when a Call Recordings row was a completed voicemail drop (Notes contain vm_dropped / vm_dropped=true). */
 export function isVmDroppedCall(row: BaserowRow): boolean {
@@ -181,6 +202,29 @@ function callAgent(row: BaserowRow): string {
   return field(row, 'Agent', 'agent').trim() || 'Team'
 }
 
+export type CampaignLiveProgress = {
+  /** Base status from campaigns.json / local edits before automatic Baserow derivation. */
+  baseStatus: CampaignStatus
+  /** True when the displayed status was automatically promoted from live Baserow rows. */
+  autoDerivedStatus: boolean
+  /** Unique primary campaign calls (excluding separate vm_drop.py companion rows). */
+  primaryCalls: number
+  /** Target lead count for the campaign. */
+  targetCalls: number
+  /** Companion vm_drop.py rows attached to this campaign. */
+  vmDropRows: number
+  /** Primary calls with a Twilio Recording SID (RE...) expected to be uploaded to Google Drive. */
+  recordingsExpected: number
+  /** Primary calls with a Twilio Recording SID that already have a Google Drive URL in Baserow. */
+  recordingsUploaded: number
+  /** 0..100 progress percentage for the current stage. */
+  percent: number
+  /** Human-readable live stage description. */
+  stageLabel: string
+  /** Most recent call row (primary or VM drop) for the live transmission ticker. */
+  latestCall: BaserowRow | null
+}
+
 export type CampaignView = Campaign & {
   /** True for batches auto-grouped from outbound recordings by Agent + Pacific date. */
   auto: boolean
@@ -193,6 +237,8 @@ export type CampaignView = Campaign & {
   /** Bookings attributed to the campaign (manual count or bookings whose phone matches a campaign call). */
   bookings: number
   sortKey: string
+  /** Automatic live status & progress derived from Baserow Call Recordings (1398839). */
+  liveProgress: CampaignLiveProgress
 }
 
 const LEAD_OUTCOME_RE = /\b(booked|booking|callback|call back|interested|lead|follow[- ]?up)\b/i
@@ -324,8 +370,91 @@ export function buildCampaigns(input: {
   return { campaigns: views, outbound }
 }
 
+/**
+ * Automatically derive Pending -> Finalizing -> Completed from live Baserow Call Recordings (1398839)
+ * so campaigns progress in real time without waiting for a GitHub Pages deploy.
+ */
+function deriveCampaignProgress(c: Campaign, sorted: BaserowRow[]): { status: CampaignStatus; liveProgress: CampaignLiveProgress } {
+  const primary = sorted.filter((row) => !isVmDropCompanionRow(row))
+  const vmDropRows = sorted.length - primary.length
+  const primaryCalls = primary.length
+  const targetCalls = c.targetCalls > 0 ? c.targetCalls : primaryCalls
+  const withSid = primary.filter(hasTwilioRecordingSid)
+  const recordingsExpected = withSid.length
+  const recordingsUploaded = withSid.filter(hasDriveRecordingUrl).length
+  const latestCall = sorted[0] ?? null
+  const baseStatus = c.status
+
+  let status: CampaignStatus = baseStatus
+  let autoDerivedStatus = false
+
+  if (baseStatus === 'Pending' || baseStatus === 'Active') {
+    if (targetCalls > 0 && primaryCalls >= targetCalls) {
+      if (recordingsExpected > 0 && recordingsUploaded < recordingsExpected) {
+        status = 'Finalizing'
+        autoDerivedStatus = true
+      } else {
+        status = 'Completed'
+        autoDerivedStatus = true
+      }
+    }
+  } else if (baseStatus === 'Finalizing') {
+    if (primaryCalls > 0 && (recordingsExpected === 0 || recordingsUploaded >= recordingsExpected)) {
+      if (targetCalls === 0 || primaryCalls >= targetCalls) {
+        status = 'Completed'
+        autoDerivedStatus = true
+      }
+    }
+  }
+
+  let percent = 0
+  let stageLabel = ''
+
+  if (status === 'Pending' || status === 'Active') {
+    percent = targetCalls > 0 ? Math.min(99, Math.round((primaryCalls / targetCalls) * 100)) : 0
+    stageLabel =
+      primaryCalls === 0
+        ? `Starting dialer · 0 / ${targetCalls || 0} leads`
+        : `Dialing ${primaryCalls} / ${targetCalls} leads`
+  } else if (status === 'Finalizing') {
+    if (recordingsExpected > 0) {
+      percent = Math.min(99, Math.round((recordingsUploaded / recordingsExpected) * 100))
+      stageLabel = `Uploading recordings · ${recordingsUploaded} / ${recordingsExpected} verified on Drive`
+    } else {
+      percent = 95
+      stageLabel = 'Verifying CRM records & Drive uploads'
+    }
+  } else if (status === 'Completed') {
+    percent = 100
+    stageLabel =
+      recordingsExpected > 0
+        ? `${primaryCalls} / ${targetCalls} leads · ${recordingsUploaded} / ${recordingsExpected} Drive recordings verified`
+        : `${primaryCalls} / ${targetCalls} leads dialed`
+  } else {
+    percent = 0
+    stageLabel = 'Planned'
+  }
+
+  return {
+    status,
+    liveProgress: {
+      baseStatus,
+      autoDerivedStatus,
+      primaryCalls,
+      targetCalls,
+      vmDropRows,
+      recordingsExpected,
+      recordingsUploaded,
+      percent,
+      stageLabel,
+      latestCall,
+    },
+  }
+}
+
 function toView(c: Campaign, calls: BaserowRow[], auto: boolean, bookings: BaserowRow[]): CampaignView {
   const sorted = sortCalls(calls)
+  const { status, liveProgress } = deriveCampaignProgress(c, sorted)
   // Warren's own test line is never attributed as a generated booking.
   const phones = new Set(sorted.map(rowPhone10).filter((p) => p && !isTestPhone(p)))
   const matchedBookings = bookings.filter((b) => phones.has(rowPhone10(b))).length
@@ -333,14 +462,16 @@ function toView(c: Campaign, calls: BaserowRow[], auto: boolean, bookings: Baser
   const latest = sorted.map(recordedTime).find((t) => t != null)
   return {
     ...c,
+    status,
     auto,
     calls: sorted,
-    callsMade: sorted.length,
+    callsMade: liveProgress.primaryCalls,
     playable: sorted.filter(isPlayableRecording).length,
     testCalls: sorted.filter(isTestRow).length,
     leads: Math.max(c.leadsGenerated, outcomeLeads),
     bookings: Math.max(c.bookingsGenerated, auto ? matchedBookings : c.bookingsGenerated || matchedBookings),
     sortKey: (c.date || '0000') + '|' + String(latest ?? 0).padStart(16, '0'),
+    liveProgress,
   }
 }
 
