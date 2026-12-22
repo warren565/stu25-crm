@@ -465,7 +465,8 @@ function CampaignCard({
   onMarkBadLeadCall?: (row: BaserowRow) => void
   onRestoreBadLeadCall?: (row: BaserowRow) => void
 }) {
-  const [filter, setFilter] = useState<CallFilter>('prospects')
+  // Open on All so every call in the campaign (and its recording) is visible right away.
+  const [filter, setFilter] = useState<CallFilter>('all')
   const [query, setQuery] = useState('')
   const [visible, setVisible] = useState(PAGE_SIZE)
   const target = campaign.targetCalls || campaign.callsMade
@@ -802,7 +803,7 @@ export function CampaignsView({
         <div>
           <h2 className="text-xl font-semibold text-white">Campaigns — Managed by War</h2>
           <p className="text-sm text-zinc-400">
-            Outbound campaigns you delegate. Each campaign opens on its prospects; tap Interested or All to see more.
+            Outbound campaigns you delegate. Each campaign opens on All calls so every recording can be played; tap Prospects or Interested to narrow down.
           </p>
         </div>
         <button
