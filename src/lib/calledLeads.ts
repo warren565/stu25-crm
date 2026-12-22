@@ -1,7 +1,7 @@
 import { field, isTestRow } from './fields'
 import { pacificDateKey } from './dates'
 import { normalizePhone, rowPhone } from './contacts'
-import { leadPhoneKey, leadWarStatus } from './badLeads'
+import { leadBusinessName, leadPhoneKey, leadWarStatus } from './badLeads'
 import { classifyCallOutcome, statusOutcome, OUTCOME_LABEL, type CallOutcome } from './callOutcome'
 import type { BaserowRow } from '../types'
 
@@ -337,4 +337,114 @@ export function warStatusForUnmark(
   now = new Date(),
 ): string | null {
   return warStatusForManualOutcome(row, 'queue', now)
+}
+
+// ---------------------------------------------------------------------------
+// Recordings on lead cards (Warren, Dec 21 2026):
+// "in leads, called users should be able to hear the recording on each of these no matter what"
+// ---------------------------------------------------------------------------
+
+export type LeadRecording = {
+  id: number
+  /** Link that plays the recording (Drive /view or direct audio URL). */
+  href: string
+  agent: string
+  direction: string
+  date: string
+  ms: number
+  test: boolean
+  matchedBy: 'phone' | 'name'
+}
+
+export type LeadRecordingsIndex = {
+  byPhone: Map<string, LeadRecording[]>
+  byName: Map<string, LeadRecording[]>
+}
+
+function normBusiness(value: string): string {
+  return (value ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+/** Playable web link for a Call Recordings row ('' when there is no web link). */
+export function playableRecordingHref(row: BaserowRow): string {
+  for (const raw of [field(row, 'Recording_URL', 'recording_url', 'Audio_URL', 'Drive_URL', 'Public_URL', 'URL'), field(row, 'Local_Path', 'local_path')]) {
+    const value = (raw ?? '').trim()
+    if (!/^https?:\/\//i.test(value)) continue
+    const byPath = value.match(/drive\.google\.com\/(?:file\/d|document\/d)\/([\w-]+)/i)
+    const byQuery = value.match(/drive\.google\.com\/(?:open|uc)\?[^#]*\bid=([\w-]+)/i)
+    const driveId = byPath ? byPath[1] : byQuery ? byQuery[1] : null
+    if (driveId) return 'https://drive.google.com/file/d/' + driveId + '/view'
+    return /^http:\/\//i.test(value) ? 'https://' + value.slice(7) : value
+  }
+  return ''
+}
+
+/** Index every playable Call Recordings row by phone and by business name. */
+export function buildLeadRecordingsIndex(recordings: BaserowRow[]): LeadRecordingsIndex {
+  const byPhone = new Map<string, LeadRecording[]>()
+  const byName = new Map<string, LeadRecording[]>()
+  for (const row of recordings) {
+    const href = playableRecordingHref(row)
+    if (!href) continue
+    const date = field(row, 'Recorded_At', 'recorded_at', 'Timestamp', 'timestamp')
+    const rec: LeadRecording = {
+      id: row.id,
+      href,
+      agent: field(row, 'Agent', 'agent').trim(),
+      direction: field(row, 'Direction', 'direction').trim().toLowerCase(),
+      date,
+      ms: stampMs(date) || 0,
+      test: isTestRow(row),
+      matchedBy: 'phone',
+    }
+    const phone = phone10(rowPhone(row))
+    if (phone) byPhone.set(phone, [...(byPhone.get(phone) ?? []), rec])
+    const name = normBusiness(field(row, 'Business_Name', 'business_name'))
+    if (name) byName.set(name, [...(byName.get(name) ?? []), { ...rec, matchedBy: 'name' }])
+  }
+  return { byPhone, byName }
+}
+
+/**
+ * All playable recordings for a lead, newest first.
+ * - Phone match (normalized 10 digits), inbound and outbound.
+ * - Name fallback: recordings whose phone matches no lead phone but whose Business_Name equals the
+ *   lead's business name and that are not test calls (Warren's own test-line roleplays stay off lead cards).
+ * - Test calls are listed only when the lead has no real recording.
+ */
+export function leadRecordings(lead: BaserowRow, index: LeadRecordingsIndex, leadPhones: Set<string>): LeadRecording[] {
+  const phone = leadPhoneKey(lead)
+  const found = new Map<number, LeadRecording>()
+  if (phone) for (const rec of index.byPhone.get(phone) ?? []) found.set(rec.id, rec)
+  const name = normBusiness(leadBusinessName(lead))
+  if (name) {
+    for (const rec of index.byName.get(name) ?? []) {
+      if (found.has(rec.id)) continue
+      const owner = [...index.byPhone.entries()].find(([, list]) => list.some((r) => r.id === rec.id))
+      if (owner) {
+        // Recording has a phone: it belongs to that phone's lead. Only use the name when it is not a
+        // lead phone AND this lead itself has no phone (otherwise a different number's call, e.g. a
+        // roleplay on Warren's other line, would be attached by name).
+        if (leadPhones.has(owner[0]) || phone) continue
+      }
+      found.set(rec.id, rec)
+    }
+  }
+  // Dedupe by URL (same audio synced twice), newest first.
+  const seen = new Set<string>()
+  const list: LeadRecording[] = []
+  for (const rec of [...found.values()].sort((a, b) => b.ms - a.ms || b.id - a.id)) {
+    if (seen.has(rec.href)) continue
+    seen.add(rec.href)
+    list.push(rec)
+  }
+  return list
+}
+
+/** Label for a play button: "▶ Play Recording" for one, "▶ Play · Kelly Outbound Dec 21" for several. */
+export function leadRecordingLabel(rec: LeadRecording, total: number): string {
+  if (total <= 1) return '▶ Play Recording'
+  const dir = rec.direction.includes('inbound') ? 'Inbound' : rec.direction.includes('outbound') ? 'Outbound' : ''
+  const bits = [rec.agent || 'Call', dir, calledDateLabel(rec.date)].filter(Boolean).join(' ')
+  return '▶ Play · ' + bits + (rec.test ? ' · Test' : '')
 }

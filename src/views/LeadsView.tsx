@@ -10,9 +10,13 @@ import {
 } from '../components/BusinessName'
 import type { ContactMap } from '../lib/contacts'
 import { CallButton, TextButton, Card, EmptyState, SearchField, SelectField, StatusBadge, ToggleChip } from '../components/ui'
-import { isBadLead, type BadLeadState } from '../lib/badLeads'
+import { isBadLead, leadPhoneKey, type BadLeadState } from '../lib/badLeads'
 import {
   buildCalledPhoneIndex,
+  buildLeadRecordingsIndex,
+  leadRecordingLabel,
+  leadRecordings,
+  type LeadRecording,
   calledDateLabel,
   leadOutcomeInfo,
   type CalledLeadState,
@@ -146,6 +150,36 @@ function LeadOutcomeButtons({ outcome, onPick }: { outcome: LeadOutcome; onPick:
   )
 }
 
+function LeadRecordingsList({ recordings }: { recordings: LeadRecording[] }) {
+  if (recordings.length === 0) return null
+  return (
+    <div className="mt-3 flex flex-wrap gap-2" data-testid="lead-recordings" aria-label="Call recordings for this lead">
+      {recordings.length > 1 ? (
+        <span className="inline-flex min-h-11 items-center text-xs font-semibold uppercase tracking-wide text-zinc-400">
+          {recordings.length} recordings
+        </span>
+      ) : null}
+      {recordings.map((rec) => (
+        <a
+          key={rec.id}
+          href={rec.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="lead-play-recording"
+          data-recording-id={rec.id}
+          title={
+            [rec.agent, rec.direction, calledDateLabel(rec.date)].filter(Boolean).join(' · ') +
+            (rec.matchedBy === 'name' ? ' · matched by business name' : '')
+          }
+          className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-emerald-500 px-3 text-sm font-semibold text-zinc-950"
+        >
+          {leadRecordingLabel(rec, recordings.length)}
+        </a>
+      ))}
+    </div>
+  )
+}
+
 function leadName(row: BaserowRow): string {
   return field(row, 'Business_Name', 'business_name', 'Name', 'name') || 'Unnamed lead'
 }
@@ -189,6 +223,14 @@ export function LeadsView({
     return map
   }, [allLeads, calledIndex, calledLeads])
   const outcomeOf = (row: BaserowRow): LeadOutcome => outcomeInfo.get(row.id)?.outcome ?? 'never'
+  // Playable recordings for each lead (phone match, then business-name fallback), newest first.
+  const recordingsByLead = useMemo(() => {
+    const index = buildLeadRecordingsIndex(recordings)
+    const phones = new Set(allLeads.map(leadPhoneKey).filter(Boolean))
+    const map = new Map<number, LeadRecording[]>()
+    for (const row of allLeads) map.set(row.id, leadRecordings(row, index, phones))
+    return map
+  }, [allLeads, recordings])
 
   const categories = useMemo(() => {
     return [...new Set(leads.map((row) => field(row, 'category', 'Category')).filter(Boolean))].sort()
@@ -440,6 +482,7 @@ export function LeadsView({
                     </a>
                   ) : null}
                 </div>
+                <LeadRecordingsList recordings={recordingsByLead.get(row.id) ?? []} />
                 {onMarkBadLead || onRestoreBadLead || onSetLeadOutcome ? (
                   <div className="mt-3 flex flex-wrap justify-end gap-2">
                     {onSetLeadOutcome ? (
@@ -571,6 +614,7 @@ export function LeadsView({
                 <dd className="whitespace-pre-wrap text-zinc-100">{field(selected, 'Notes', 'notes') || '—'}</dd>
               </div>
             </dl>
+            <LeadRecordingsList recordings={recordingsByLead.get(selected.id) ?? []} />
             <div className="mt-4">
               <div className="flex flex-wrap gap-2">
                 <CallButton phone={field(selected, 'Phone', 'phone')} />
