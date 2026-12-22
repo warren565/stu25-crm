@@ -25,6 +25,7 @@ import {
   type TextThread,
 } from '../lib/texts'
 import type { TextTarget } from '../lib/textCompose'
+import { isMediaPlaceholder, mediaPreview, type TextMedia } from '../lib/textMedia'
 import { EditableName } from '../components/EditableName'
 import { TestBadge } from '../components/ui'
 import {
@@ -75,7 +76,121 @@ function BubbleText({ text }: { text: string }) {
   )
 }
 
-function Bubble({ msg, unread, sending }: { msg: TextItem; unread: boolean; sending: boolean }) {
+/** Inline MMS image(s) inside a message bubble. Tap to open the full-size viewer. */
+function BubbleMedia({ media, onOpen }: { media: TextMedia[]; onOpen: (m: TextMedia) => void }) {
+  const [failed, setFailed] = useState<Record<number, boolean>>({})
+  if (!media.length) return null
+  return (
+    <div className={'grid gap-1.5 ' + (media.length > 1 ? 'grid-cols-2' : 'grid-cols-1')} data-testid="mms-media">
+      {media.map((m, i) =>
+        failed[i] ? (
+          <a
+            key={m.full + i}
+            href={m.full}
+            target="_blank"
+            rel="noreferrer"
+            className="flex min-h-16 items-center justify-center rounded-xl border border-zinc-600 bg-zinc-900 px-3 text-xs text-sky-300 underline"
+          >
+            📷 Open photo
+          </a>
+        ) : (
+          <button
+            key={m.full + i}
+            type="button"
+            onClick={() => onOpen(m)}
+            aria-label="Open photo full size"
+            className="block overflow-hidden rounded-xl bg-zinc-900/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+          >
+            <img
+              src={m.src}
+              alt={m.name ? 'Photo: ' + m.name : 'Photo sent by text'}
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onError={() => setFailed((f) => ({ ...f, [i]: true }))}
+              className="max-h-80 w-full max-w-[18rem] cursor-zoom-in object-contain"
+            />
+          </button>
+        ),
+      )}
+    </div>
+  )
+}
+
+/** Full-size photo viewer with Open / Download links. Closes on backdrop tap, ✕ or Escape. */
+function MediaLightbox({ media, onClose }: { media: TextMedia; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.body.style.overflow = prev
+    }
+  }, [onClose])
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Photo"
+      data-testid="mms-lightbox"
+      className="fixed inset-0 z-[80] flex flex-col bg-black/90 p-3 sm:p-6"
+      onClick={onClose}
+    >
+      <div className="flex items-center justify-end gap-2 pb-3" onClick={(e) => e.stopPropagation()}>
+        <a
+          href={media.full}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex min-h-10 items-center rounded-full border border-zinc-600 bg-zinc-900 px-4 text-sm font-semibold text-zinc-100 hover:bg-zinc-800"
+        >
+          Open original
+        </a>
+        <a
+          href={media.full}
+          download={media.name || undefined}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex min-h-10 items-center rounded-full border border-zinc-600 bg-zinc-900 px-4 text-sm font-semibold text-zinc-100 hover:bg-zinc-800"
+        >
+          Download
+        </a>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close photo"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-zinc-600 bg-zinc-900 text-lg text-zinc-100 hover:bg-zinc-800"
+        >
+          ✕
+        </button>
+      </div>
+      <div className="flex min-h-0 flex-1 items-center justify-center">
+        <img
+          src={media.full.startsWith('https://drive.google.com/') ? media.src : media.full}
+          alt={media.name ? 'Photo: ' + media.name : 'Photo sent by text'}
+          referrerPolicy="no-referrer"
+          onClick={(e) => e.stopPropagation()}
+          className="max-h-full max-w-full rounded-lg object-contain"
+        />
+      </div>
+    </div>
+  )
+}
+
+function Bubble({
+  msg,
+  unread,
+  sending,
+  onOpenMedia,
+}: {
+  msg: TextItem
+  unread: boolean
+  sending: boolean
+  onOpenMedia: (m: TextMedia) => void
+}) {
   const mine = msg.direction === 'outbound'
   const badge = sendBadge(msg, sending)
   const failed = badge?.tone === 'failed'
@@ -92,7 +207,16 @@ function Bubble({ msg, unread, sending }: { msg: TextItem; unread: boolean; send
               : 'rounded-bl-md border bg-zinc-800 text-zinc-100 ' + (unread ? 'border-sky-400/70' : 'border-zinc-700'))
           }
         >
-          <BubbleText text={msg.body || (mine ? '(empty text)' : '(no text)')} />
+          {msg.media && msg.media.length ? (
+            <div className={msg.body && !isMediaPlaceholder(msg.body) ? 'mb-1.5' : ''}>
+              <BubbleMedia media={msg.media} onOpen={onOpenMedia} />
+            </div>
+          ) : null}
+          {msg.media && msg.media.length && (!msg.body || isMediaPlaceholder(msg.body)) ? null : (
+            <BubbleText
+              text={msg.body || (msg.media && msg.media.length ? '' : mine ? '(empty text)' : '(no text)')}
+            />
+          )}
         </div>
         <p className="mt-1 flex flex-wrap items-center justify-end gap-1 px-1 text-[11px] text-zinc-500">
           <span>
@@ -393,6 +517,8 @@ export function TextsView({
   const [draftThread, setDraftThread] = useState<DraftThread | null>(null)
   const [newOpen, setNewOpen] = useState(false)
   const [notice, setNotice] = useState('')
+  const [lightbox, setLightbox] = useState<TextMedia | null>(null)
+  const closeLightbox = useCallback(() => setLightbox(null), [])
   const localId = useRef(-1)
 
   const load = useCallback(
@@ -528,6 +654,7 @@ export function TextsView({
         status: '',
         source: '',
         notes: '',
+        media: [],
       }
       return { phone: openPhone, contactName: draftThread.contactName, businessName: draftThread.businessName, messages: [], last: placeholder, unread: 0 }
     }
@@ -642,6 +769,7 @@ export function TextsView({
       status: demo ? 'sent' : 'outbox_pending',
       source: 'crm_outbox',
       notes: 'Queued from Stu 25 CRM',
+      media: [],
     }
     setLocalOut((prev) => [...prev, optimistic])
     setNotice('')
@@ -797,7 +925,15 @@ export function TextsView({
           ) : openMessages.length === 0 ? (
             <p className="py-6 text-center text-sm text-zinc-400">No messages match your search.</p>
           ) : (
-            openMessages.map((m) => <Bubble key={m.messageId + ':' + m.id} msg={m} unread={isUnreadText(m, state)} sending={Boolean(sendingIds[m.messageId])} />)
+            openMessages.map((m) => (
+              <Bubble
+                key={m.messageId + ':' + m.id}
+                msg={m}
+                unread={isUnreadText(m, state)}
+                sending={Boolean(sendingIds[m.messageId])}
+                onOpenMedia={setLightbox}
+              />
+            ))
           )}
         </div>
 
@@ -810,6 +946,7 @@ export function TextsView({
           }
         />
         {demo ? <p className="text-center text-[11px] text-zinc-500">Demo Mode: texts stay on this screen and are not sent.</p> : null}
+        {lightbox ? <MediaLightbox media={lightbox} onClose={closeLightbox} /> : null}
       </section>
     )
   }
@@ -882,7 +1019,11 @@ export function TextsView({
         <ul className="space-y-2">
           {list.map((t) => {
             const title = threadTitle(t)
-            const preview = (t.last.direction === 'outbound' ? 'You: ' : '') + (t.last.body || '(no text)').replace(/\s+/g, ' ')
+            const preview =
+              (t.last.direction === 'outbound' ? 'You: ' : '') +
+              (t.last.media && t.last.media.length
+                ? mediaPreview(t.last.body, t.last.media.length)
+                : (t.last.body || '(no text)').replace(/\s+/g, ' '))
             return (
               <li key={t.phone}>
                 <button
@@ -924,6 +1065,7 @@ export function TextsView({
       {demo && threads.length ? (
         <p className="text-center text-[11px] text-zinc-500">Demo Mode shows fictional sample conversations only.</p>
       ) : null}
+      {lightbox ? <MediaLightbox media={lightbox} onClose={closeLightbox} /> : null}
     </section>
   )
 }

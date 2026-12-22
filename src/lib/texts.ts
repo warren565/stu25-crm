@@ -1,5 +1,8 @@
 import { cleanToken, fetchTable } from './baserow'
 import type { BaserowRow } from '../types'
+import { extractTextMedia, stripMediaMarkers, type TextMedia } from './textMedia'
+
+export type { TextMedia } from './textMedia'
 
 /**
  * Texts tab data. Google Voice (323) 559-3526 text messages live ONLY in the private
@@ -26,6 +29,8 @@ export type TextItem = {
   status: string
   source: string
   notes: string
+  /** MMS image attachments (empty for plain texts). */
+  media: TextMedia[]
 }
 
 export type TextThread = {
@@ -92,7 +97,8 @@ export function toTextItem(row: BaserowRow): TextItem {
     sentAt: str(row.Sent_At),
     status,
     source: str(row.Source),
-    notes: str(row.Notes),
+    notes: stripMediaMarkers(str(row.Notes)),
+    media: extractTextMedia(row),
   }
 }
 
@@ -318,6 +324,7 @@ export function buildDemoTexts(now = Date.now()): TextItem[] {
     status,
     source: direction === 'outbound' ? 'crm_outbox' : 'google_voice',
     notes: '',
+    media: [],
   })
   return [
     mk(1, '(555) 010-1001', 'Sample Owner', 'DEMO Sample Cafe North', 'outbound', 'Hi! This is Warren with Stu 25. We make short videos for local businesses. Open to a quick chat?', 300, 'sent'),
