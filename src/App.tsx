@@ -31,6 +31,7 @@ import {
   updateBusinessName,
   updateRecordingName,
   updateSignWellStatus,
+  updateLeadRecallStatus,
   updateLeadWarStatus,
   batchPatchRows,
 } from './lib/baserow'
@@ -59,9 +60,13 @@ import {
   setManualOutcomeLocal,
   writeCalledLeads,
   warStatusForManualOutcome,
+  recallStatusValue,
   type CalledLeadState,
   type ManualOutcome,
 } from './lib/calledLeads'
+import { isBadLeadRow, leadsForCall } from './lib/recall'
+import type { RecallResult } from './views/CampaignsView'
+import type { CampaignAgent } from './lib/campaigns'
 import {
   CONTACTS_EVENT,
   buildContacts,
@@ -237,6 +242,72 @@ export default function App() {
         setLeadOutcomePending(row.id, false)
       }
     })
+  }
+
+  /**
+   * Campaigns "Re-call": send the leads behind answered campaign calls back to the Leads list.
+   * Writes 'Re-call (<time>)' to War_Status (and Kelly_Status for Kelly campaigns) in Las Vegas Leads,
+   * clears this device's stale localStorage outcome for those leads, and never touches Call Recordings.
+   */
+  async function resubmitCallsForRecall(calls: BaserowRow[], agent: CampaignAgent): Promise<RecallResult> {
+    const result: RecallResult = { queued: 0, unmatched: 0, badLeads: 0, failed: 0 }
+    const targets = new Map<number, BaserowRow>()
+    for (const call of calls) {
+      const matches = leadsForCall(call, leadsRef.current.length ? leadsRef.current : data.leads)
+      if (matches.length === 0) {
+        result.unmatched += 1
+        continue
+      }
+      const usable = matches.filter((row) => !isBadLeadRow(row))
+      if (usable.length === 0) {
+        result.badLeads += 1
+        continue
+      }
+      for (const row of usable) targets.set(row.id, row)
+    }
+    if (targets.size === 0) return result
+    const value = recallStatusValue()
+    const kelly = agent === 'Kelly'
+    // Clear stale local outcomes so localStorage can never override the Baserow re-call.
+    const local = readCalledLeads()
+    const ids = new Set(targets.keys())
+    const manual = { ...(local.manual ?? {}) }
+    for (const id of ids) delete manual[String(id)]
+    saveCalledLeads({
+      ...local,
+      called: local.called.filter((id) => !ids.has(id)),
+      uncalled: local.uncalled.filter((id) => !ids.has(id)),
+      manual,
+    })
+    const applyLocal = (rowIds: Set<number>) => {
+      setData((current) => ({
+        ...current,
+        leads: current.leads.map((row) =>
+          rowIds.has(row.id) ? { ...row, War_Status: value, ...(kelly ? { Kelly_Status: value } : {}) } : row,
+        ),
+      }))
+    }
+    if (demo || !token) {
+      applyLocal(ids)
+      result.queued = ids.size
+      return result
+    }
+    for (const id of ids) setLeadOutcomePending(id, true)
+    const ok = new Set<number>()
+    for (const id of ids) {
+      await enqueueWrite(id, async () => {
+        try {
+          await updateLeadRecallStatus(token, id, kelly ? { War_Status: value, Kelly_Status: value } : { War_Status: value })
+          ok.add(id)
+        } catch {
+          result.failed += 1
+        }
+      })
+    }
+    for (const id of ids) setLeadOutcomePending(id, false)
+    if (ok.size) applyLocal(ok)
+    result.queued = ok.size
+    return result
   }
 
   function setLocalLeadWarStatus(ids: Set<number>, value: string | ((row: BaserowRow) => string)) {
@@ -1554,6 +1625,8 @@ export default function App() {
               setLeadsInitialFilter(bucket)
               setTab('leads')
             }}
+            campaignSeed={campaignSeed}
+            onOpenCampaigns={() => setTab('campaigns')}
           />
         ) : null}
         {tab === 'calendar' ? <CalendarView bookings={activeData.bookings} hideTest={hideTest} contacts={contacts} /> : null}
@@ -1683,10 +1756,10 @@ export default function App() {
             recordings={data.recordings}
             bookings={activeData.bookings}
             hideTest={hideTest}
-            contacts={contacts}
-            isBadLeadCall={checkBadLeadCall}
-            onMarkBadLeadCall={markBadLeadFromCall}
             onRestoreBadLeadCall={restoreBadLeadFromCall}
+            leads={data.leads}
+            calledLeads={calledLeads}
+            onRecallCalls={(calls, agent) => resubmitCallsForRecall(calls, agent)}
             businessOverrides={businessOverrides}
             onEditBusiness={(table, row, business) => void editBusiness(table, row, business)}
           />

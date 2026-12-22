@@ -13,6 +13,7 @@ import {
 } from '../lib/calledLeads'
 import { isBadLead, type BadLeadState } from '../lib/badLeads'
 import type { CallFilter } from './LeadsView'
+import { buildCampaigns, campaignVmDroppedCount, isVmDroppedCall, readCampaignsState, type Campaign } from '../lib/campaigns'
 
 export type LeadReviewCounts = { called: number; answered: number; voicemail: number; not_answered: number }
 
@@ -24,6 +25,10 @@ type Props = {
   badLeads?: BadLeadState
   /** Jump to the Leads tab opened on this outcome bucket. */
   onOpenLeads?: (bucket: CallFilter) => void
+  /** Live campaign list (campaigns.json) for the VM Dropped count. */
+  campaignSeed?: Campaign[]
+  /** Jump to the Campaigns tab. */
+  onOpenCampaigns?: () => void
 }
 
 function Kpi({ label, value, testExcluded = 0 }: { label: string; value: number | string; testExcluded?: number }) {
@@ -40,7 +45,16 @@ function listRows(rows: BaserowRow[], hideTest: boolean): BaserowRow[] {
   return hideTest ? realRows(rows) : rows
 }
 
-export function Overview({ data, hideTest, onOpenCalendar, calledLeads = EMPTY_CALLED_LEADS, badLeads, onOpenLeads }: Props) {
+export function Overview({
+  data,
+  hideTest,
+  onOpenCalendar,
+  calledLeads = EMPTY_CALLED_LEADS,
+  badLeads,
+  onOpenLeads,
+  campaignSeed,
+  onOpenCampaigns,
+}: Props) {
   // Same bucketing as the Leads tab (leadOutcomeInfo over the same recordings / bookings / callbacks,
   // Bad Leads hidden like the Leads default view), so the two always match.
   const review = useMemo<LeadReviewCounts>(() => {
@@ -56,6 +70,31 @@ export function Overview({ data, hideTest, onOpenCalendar, calledLeads = EMPTY_C
     }
     return c
   }, [data.leads, data.recordings, data.bookings, data.callbacks, calledLeads, badLeads])
+
+  // VM Dropped (Warren, Dec 21 2026): outbound Call Recordings rows whose Notes contain vm_dropped
+  // (not vm_dropped=false), plus any campaign vmDroppedCount beyond the tagged rows in that campaign
+  // (never double-counted). Test rows (incl. Warren's test line) are always excluded, like the KPIs.
+  const vmDropped = useMemo(() => {
+    const recordings = realRows(data.recordings)
+    const tagged = recordings.filter(isVmDroppedCall).length
+    let extra = 0
+    try {
+      const { campaigns } = buildCampaigns({
+        recordings,
+        bookings: realRows(data.bookings),
+        hideTest: true,
+        state: readCampaignsState(),
+        seed: campaignSeed,
+      })
+      for (const c of campaigns) {
+        const fromRows = c.calls.filter(isVmDroppedCall).length
+        extra += Math.max(0, campaignVmDroppedCount(c) - fromRows)
+      }
+    } catch {
+      // Campaign metadata unavailable: fall back to the tagged call rows only.
+    }
+    return tagged + extra
+  }, [data.recordings, data.bookings, campaignSeed])
 
   const today = pacificDateKey()
   // KPIs always count real (non-Test) rows only, even when Hide Test Rows is off.
@@ -101,7 +140,7 @@ export function Overview({ data, hideTest, onOpenCalendar, calledLeads = EMPTY_C
             </p>
           </div>
         </div>
-        <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4" data-testid="overview-leads-calling-review">
+        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5" data-testid="overview-leads-calling-review">
           {(
             [
               ['all', 'Leads Called', review.called, 'border-sky-500/30 bg-sky-500/10 text-sky-200'],
@@ -121,6 +160,16 @@ export function Overview({ data, hideTest, onOpenCalendar, calledLeads = EMPTY_C
               <p className="mt-2 text-2xl font-semibold text-white">{value}</p>
             </button>
           ))}
+          <button
+            type="button"
+            data-testid="overview-review-vm-dropped"
+            onClick={() => onOpenCampaigns?.()}
+            title="Voicemail drops completed by campaigns. Tap to open Campaigns."
+            className="col-span-2 min-h-20 rounded-2xl border border-fuchsia-400/40 bg-fuchsia-500/10 p-4 text-left text-fuchsia-200 transition hover:brightness-125 sm:col-span-1"
+          >
+            <p className="text-xs font-semibold uppercase tracking-wide">📼 VM Dropped</p>
+            <p className="mt-2 text-2xl font-semibold text-white">{vmDropped}</p>
+          </button>
         </div>
       </Card>
 

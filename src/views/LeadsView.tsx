@@ -51,8 +51,31 @@ export type CallFilter = 'to_call' | 'answered' | 'voicemail' | 'not_answered' |
 
 const PAGE_SIZE = 50
 
-function LeadOutcomeBadge({ outcome, date, agent }: { outcome: LeadOutcome; date: string; agent: string }) {
+function LeadOutcomeBadge({
+  outcome,
+  date,
+  agent,
+  recall = false,
+}: {
+  outcome: LeadOutcome
+  date: string
+  agent: string
+  /** Resubmitted from Campaigns for a re-call: callable again, shown with a "Re-call" pill. */
+  recall?: boolean
+}) {
   const title = agent ? 'Called by ' + agent : undefined
+  if (recall) {
+    return (
+      <span
+        data-testid="lead-recall-badge"
+        data-outcome="recall"
+        className="inline-flex max-w-[11rem] flex-wrap justify-end rounded-full border border-sky-300/70 bg-sky-500/20 px-2 py-0.5 text-right text-[11px] font-semibold uppercase tracking-wide text-sky-100"
+        title="Resubmitted from Campaigns — back in To Call to be called again"
+      >
+        ↩ Re-call
+      </span>
+    )
+  }
   if (outcome === 'answered') {
     return (
       <span
@@ -454,7 +477,7 @@ export function LeadsView({
                         Bad Lead
                       </span>
                     ) : null}
-                    <LeadOutcomeBadge outcome={outcome} date={outcomeDate} agent={info?.agent ?? ''} />
+                    <LeadOutcomeBadge outcome={outcome} date={outcomeDate} agent={info?.agent ?? ''} recall={Boolean(info?.recall)} />
                     {field(row, 'Status', 'status') ? <StatusBadge value={field(row, 'Status', 'status')} /> : null}
                   </div>
                 </div>

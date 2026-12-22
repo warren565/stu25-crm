@@ -29,6 +29,12 @@ import {
   type CallTags,
 } from '../lib/campaigns'
 import { classifyCallOutcome, type CallOutcome } from '../lib/callOutcome'
+import {
+  buildCalledPhoneIndex,
+  EMPTY_CALLED_LEADS,
+  type CalledLeadState,
+} from '../lib/calledLeads'
+import { recallCallState, type RecallCallState } from '../lib/recall'
 import type { BaserowRow } from '../types'
 import { contactNameFor, rowPhone, type ContactMap } from '../lib/contacts'
 import { BusinessNameLine, type BusinessEditHandler, type BusinessOverrides } from '../components/BusinessName'
@@ -57,6 +63,23 @@ type Props = {
   isBadLeadCall?: (row: BaserowRow) => boolean
   onMarkBadLeadCall?: (row: BaserowRow) => void
   onRestoreBadLeadCall?: (row: BaserowRow) => void
+  /** Las Vegas Leads rows, to match answered calls to their lead for Re-call resubmission. */
+  leads?: BaserowRow[]
+  /** Manual lead outcomes on this device (to know whether a re-called lead is queued). */
+  calledLeads?: CalledLeadState
+  /** Resubmit answered calls' leads back to the Leads list for re-calls. */
+  onRecallCalls?: (calls: BaserowRow[], agent: CampaignAgent) => Promise<RecallResult>
+}
+
+export type RecallResult = {
+  /** Lead rows written to Baserow (or updated locally in demo). */
+  queued: number
+  /** Answered calls with no matching Las Vegas Leads row. */
+  unmatched: number
+  /** Leads skipped because they are marked Bad Lead. */
+  badLeads: number
+  /** Lead rows whose Baserow write failed. */
+  failed: number
 }
 
 const AGENTS: CampaignAgent[] = ['Kelly', 'War', 'Team']
@@ -444,6 +467,8 @@ function OutboundCallCard({
   isBadLeadCall,
   onMarkBadLeadCall,
   onRestoreBadLeadCall,
+  recallState,
+  onRecall,
 }: {
   call: TaggedCall
   contacts: ContactMap
@@ -454,8 +479,12 @@ function OutboundCallCard({
   isBadLeadCall?: (row: BaserowRow) => boolean
   onMarkBadLeadCall?: (row: BaserowRow) => void
   onRestoreBadLeadCall?: (row: BaserowRow) => void
+  recallState?: RecallCallState
+  onRecall?: (calls: BaserowRow[]) => Promise<RecallResult>
 }) {
   const { row, bucket, manual, outcome } = call
+  const [recallBusy, setRecallBusy] = useState(false)
+  const [recallNote, setRecallNote] = useState('')
   const source = recordingSource(row)
   const notes = parseCallNotes(field(row, 'Summary', 'summary', 'Notes', 'notes'))
   const status = notes.outcome || field(row, 'Status', 'status')
@@ -531,6 +560,146 @@ function OutboundCallCard({
           title={title}
         />
       ) : null}
+      {outcome === 'answered' && onRecall && recallState ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="call-recall-row">
+          {recallState === 'queued' ? (
+            <span
+              data-testid="call-recall-queued"
+              className="inline-flex min-h-9 items-center rounded-xl border border-sky-400/50 bg-sky-500/15 px-3 text-xs font-semibold text-sky-200"
+            >
+              ↩ Queued for Re-call
+            </span>
+          ) : recallState === 'bad_lead' ? (
+            <span className="text-xs text-zinc-500" data-testid="call-recall-bad">
+              Bad Lead — not re-called
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={recallBusy}
+              data-testid="call-recall-button"
+              title="Send this answered lead back to the Leads list (To Call) so it can be called again"
+              onClick={async () => {
+                setRecallBusy(true)
+                setRecallNote('')
+                try {
+                  const res = await onRecall([row])
+                  if (res.unmatched > 0) setRecallNote('No matching lead in Las Vegas Leads for this call.')
+                  else if (res.failed > 0) setRecallNote('Baserow could not be updated. Try again.')
+                } catch {
+                  setRecallNote('Baserow could not be updated. Try again.')
+                } finally {
+                  setRecallBusy(false)
+                }
+              }}
+              className="inline-flex min-h-9 items-center rounded-xl border border-sky-400/50 bg-sky-500/10 px-3 text-xs font-semibold text-sky-200 disabled:opacity-50"
+            >
+              {recallBusy ? 'Queuing…' : '↩ Re-call'}
+            </button>
+          )}
+          {recallNote ? (
+            <span className="text-xs text-rose-300" data-testid="call-recall-note">
+              {recallNote}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+type RecallSummary = {
+  answered: number
+  ready: BaserowRow[]
+  /** Answered calls with no matching lead (reported after resubmitting, never crash). */
+  noLeadCalls: BaserowRow[]
+  queued: number
+  noLead: number
+  bad: number
+}
+
+/** Compact "↩ Re-call" action on a campaign card (visible while collapsed) for its answered calls. */
+function CampaignRecallAction({ summary, onRecall }: { summary: RecallSummary; onRecall: (calls: BaserowRow[]) => Promise<RecallResult> }) {
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState('')
+  const ready = summary.ready.length
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="campaign-recall-action">
+      {ready > 0 ? (
+        confirm ? (
+          <>
+            <span className="text-xs text-zinc-300">
+              Resubmit {ready} answered lead{ready === 1 ? '' : 's'} to Leads for re-call?
+            </span>
+            <button
+              type="button"
+              disabled={busy}
+              data-testid="campaign-recall-confirm"
+              onClick={async () => {
+                setBusy(true)
+                setNote('')
+                try {
+                  const res = await onRecall([...summary.ready, ...summary.noLeadCalls])
+                  const parts: string[] = []
+                  if (res.unmatched > 0) parts.push(res.unmatched + ' call' + (res.unmatched === 1 ? '' : 's') + ' had no matching lead')
+                  if (res.badLeads > 0) parts.push(res.badLeads + ' Bad Lead skipped')
+                  if (res.failed > 0) parts.push(res.failed + ' could not be saved to Baserow')
+                  setNote(parts.join(' · '))
+                } catch {
+                  setNote('Baserow could not be updated. Try again.')
+                } finally {
+                  setBusy(false)
+                  setConfirm(false)
+                }
+              }}
+              className="inline-flex min-h-9 items-center rounded-xl bg-sky-500 px-3 text-xs font-semibold text-zinc-950 disabled:opacity-50"
+            >
+              {busy ? 'Queuing…' : 'Yes, re-call'}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              data-testid="campaign-recall-cancel"
+              onClick={() => setConfirm(false)}
+              className="inline-flex min-h-9 items-center rounded-xl border border-zinc-700 px-3 text-xs font-semibold text-zinc-300"
+            >
+              Cancel
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            data-testid="campaign-recall-button"
+            title="Send this campaign's answered leads back to the Leads list (To Call) so they can be called again"
+            onClick={() => {
+              setNote('')
+              setConfirm(true)
+            }}
+            className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-sky-400/50 bg-sky-500/10 px-3 text-xs font-semibold text-sky-200"
+          >
+            ↩ Re-call{ready > 1 ? ' (' + ready + ')' : ''}
+          </button>
+        )
+      ) : summary.queued > 0 ? (
+        <span
+          data-testid="campaign-recall-queued"
+          className="inline-flex min-h-9 items-center rounded-xl border border-sky-400/50 bg-sky-500/15 px-3 text-xs font-semibold text-sky-200"
+        >
+          ↩ Queued for Re-call{summary.queued > 1 ? ' (' + summary.queued + ')' : ''}
+        </span>
+      ) : (
+        <span className="text-xs text-zinc-500" data-testid="campaign-recall-unavailable">
+          {summary.bad > 0 && summary.noLead === 0
+            ? 'Answered lead' + (summary.bad === 1 ? ' is' : 's are') + ' marked Bad Lead — not re-called'
+            : 'Answered call' + (summary.answered === 1 ? ' has' : 's have') + ' no matching lead in Las Vegas Leads'}
+        </span>
+      )}
+      {note ? (
+        <span className="text-xs text-amber-200" data-testid="campaign-recall-note">
+          {note}
+        </span>
+      ) : null}
     </div>
   )
 }
@@ -580,6 +749,8 @@ function CampaignCard({
   onMarkBadLeadCall,
   onRestoreBadLeadCall,
   outcomeScope = 'all',
+  recallStates,
+  onRecall,
 }: {
   campaign: CampaignView
   open: boolean
@@ -597,6 +768,9 @@ function CampaignCard({
   onRestoreBadLeadCall?: (row: BaserowRow) => void
   /** Top-level outcome filter: narrows this campaign's call list to Answered or Non Answered calls. */
   outcomeScope?: OutcomeScope
+  /** Re-call state per answered call row id. */
+  recallStates?: Map<number, RecallCallState>
+  onRecall?: (calls: BaserowRow[], agent: CampaignAgent) => Promise<RecallResult>
 }) {
   // Open on All so every call in the campaign (and its recording) is visible right away.
   const [filter, setFilter] = useState<CallFilter>('all')
@@ -634,6 +808,23 @@ function CampaignCard({
     return { prospects, interested, answered, voicemail, not_answered, all: tagged.length }
   }, [tagged])
 
+  const recallSummary = useMemo<RecallSummary | null>(() => {
+    if (!recallStates) return null
+    const answered = tagged.filter((c) => c.outcome === 'answered')
+    if (answered.length === 0) return null
+    const s: RecallSummary = { answered: answered.length, ready: [], noLeadCalls: [], queued: 0, noLead: 0, bad: 0 }
+    for (const c of answered) {
+      const st = recallStates.get(c.row.id) ?? 'no_lead'
+      if (st === 'ready') s.ready.push(c.row)
+      else if (st === 'queued') s.queued += 1
+      else if (st === 'bad_lead') s.bad += 1
+      else {
+        s.noLead += 1
+        s.noLeadCalls.push(c.row)
+      }
+    }
+    return s
+  }, [tagged, recallStates])
   const scopeCount = tagged.filter((c) => inOutcomeScope(c.outcome, outcomeScope)).length
   const q = query.trim().toLowerCase()
   const qDigits = q.replace(/\D/g, '')
@@ -746,6 +937,10 @@ function CampaignCard({
             </span>
           ) : null}
       </button>
+
+      {recallSummary && onRecall ? (
+        <CampaignRecallAction summary={recallSummary} onRecall={(calls) => onRecall(calls, campaign.agent)} />
+      ) : null}
 
       {open ? (
         <>
@@ -904,7 +1099,7 @@ function CampaignCard({
                   {q ? ' matching “' + query.trim() + '”' : ''}
                 </p>
                 {page.map((c) => (
-                  <OutboundCallCard key={c.row.id} call={c} contacts={contacts} onTag={onTag} businessOverrides={businessOverrides} onEditBusiness={onEditBusiness} isBadLeadCall={isBadLeadCall} onMarkBadLeadCall={onMarkBadLeadCall} onRestoreBadLeadCall={onRestoreBadLeadCall} />
+                  <OutboundCallCard key={c.row.id} call={c} contacts={contacts} onTag={onTag} businessOverrides={businessOverrides} onEditBusiness={onEditBusiness} isBadLeadCall={isBadLeadCall} onMarkBadLeadCall={onMarkBadLeadCall} onRestoreBadLeadCall={onRestoreBadLeadCall} recallState={c.outcome === 'answered' && recallStates ? recallStates.get(c.row.id) ?? 'no_lead' : undefined} onRecall={onRecall ? (calls) => onRecall(calls, campaign.agent) : undefined} />
                 ))}
                 {left > 0 ? (
                   <button
@@ -971,6 +1166,9 @@ export function CampaignsView({
   isBadLeadCall,
   onMarkBadLeadCall,
   onRestoreBadLeadCall,
+  leads = [],
+  calledLeads = EMPTY_CALLED_LEADS,
+  onRecallCalls,
 }: Props) {
   const [state, setState] = useState<CampaignsLocalState>(readCampaignsState)
   const [tags, setTags] = useState<CallTags>(readCallTags)
@@ -1017,6 +1215,19 @@ export function CampaignsView({
     [recordings, bookings, hideTest, state, seed],
   )
   const bookingPhones = useMemo(() => bookingPhoneSet(bookings), [bookings])
+  // Re-call state of every answered campaign call (matched to its Las Vegas Leads row).
+  const recallStates = useMemo<Map<number, RecallCallState> | undefined>(() => {
+    if (!onRecallCalls) return undefined
+    const index = buildCalledPhoneIndex(recordings)
+    const map = new Map<number, RecallCallState>()
+    for (const c of campaigns) {
+      for (const row of c.calls) {
+        if (map.has(row.id) || classifyCallOutcome(row) !== 'answered') continue
+        map.set(row.id, recallCallState(row, leads, index, calledLeads).state)
+      }
+    }
+    return map
+  }, [campaigns, recordings, leads, calledLeads, onRecallCalls])
 
   const byAgent = campaigns.filter((c) => agentFilter === 'all' || c.agent === agentFilter)
   const inDate = byAgent.filter((c) => campaignMatchesDateFilter(c, dateMode, pickedDate))
@@ -1345,6 +1556,8 @@ export function CampaignsView({
               isBadLeadCall={isBadLeadCall}
               onMarkBadLeadCall={onMarkBadLeadCall}
               onRestoreBadLeadCall={onRestoreBadLeadCall}
+              recallStates={recallStates}
+              onRecall={onRecallCalls}
             />
           ))}
         </div>

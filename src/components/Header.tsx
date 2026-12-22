@@ -59,7 +59,7 @@ async function copyText(text: string): Promise<boolean> {
   return fallbackCopy(text)
 }
 
-function HomeCopyButton() {
+function HomeCopyButton({ compact = false }: { compact?: boolean } = {}) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const timer = useRef<number | null>(null)
   useEffect(() => () => {
@@ -80,7 +80,7 @@ function HomeCopyButton() {
         title={label}
         aria-label={label}
         data-testid="home-copy-site-url"
-        className={`inline-flex h-11 w-11 items-center justify-center rounded-xl border transition-colors ${
+        className={`inline-flex ${compact ? 'h-9 w-9 rounded-lg' : 'h-11 w-11 rounded-xl'} items-center justify-center border transition-colors ${
           state === 'copied'
             ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
             : state === 'failed'
@@ -149,18 +149,98 @@ export function Header({
   onToggleHideTest,
   onDisconnect,
 }: Props) {
+  const disconnectLabel = demo ? 'Exit Demo' : 'Disconnect / Clear Token'
+  const syncLine = demo ? 'Demo Mode · fictional sample data' : `Last sync ${lastSyncLabel}`
   return (
-    <header className="sticky top-0 z-30 border-b border-zinc-800 bg-zinc-950/95 backdrop-blur">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 px-4 py-3">
+    <header className="sticky top-0 z-30 border-b border-zinc-800 bg-zinc-950/95 backdrop-blur" data-testid="crm-header">
+      {/* Mobile (< 640px): 3 compact rows — brand + actions, one-line sync stamp, one-row button bar. */}
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-1.5 px-3 py-2 sm:hidden" data-testid="crm-header-mobile">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <BrandMark className="h-8 w-8 shrink-0 drop-shadow-[0_2px_10px_rgba(16,185,129,0.25)]" />
+            <div className="flex min-w-0 items-baseline gap-1.5 whitespace-nowrap" data-testid="mobile-brand-line">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-400">Stu 25</span>
+              <h1 className="whitespace-nowrap text-[13px] font-semibold text-white min-[360px]:text-[14px]">CRM + Daily Calendar</h1>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onDisconnect}
+              title={disconnectLabel}
+              aria-label={disconnectLabel}
+              data-testid="mobile-disconnect"
+              className="inline-flex h-9 min-w-9 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-zinc-700 px-2 text-xs font-semibold text-zinc-200"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
+                <circle cx="8" cy="15" r="4" />
+                <path d="m10.8 12.2 8.2-8.2" />
+                <path d="m16 7 2.5 2.5" />
+                <path d="m14 9 2 2" />
+              </svg>
+              <span className="hidden min-[430px]:inline">{demo ? 'Exit' : 'Disconnect'}</span>
+            </button>
+            <HomeCopyButton compact />
+          </div>
+        </div>
+
+        <p
+          className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-[11px] leading-4 text-zinc-400"
+          data-testid="mobile-sync-line"
+        >
+          {silentRefresh ? (
+            <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400" aria-hidden="true" />
+          ) : null}
+          <span className="truncate">{syncLine}</span>
+          {silentRefresh ? (
+            <span
+              data-testid="silent-refresh-indicator-mobile"
+              title="Live data silently refreshes every 10 seconds while this tab is visible"
+              className="shrink-0 font-semibold text-emerald-300/80"
+            >
+              · 10s
+            </span>
+          ) : null}
+        </p>
+
+        <div className="grid grid-cols-3 gap-1.5" data-testid="mobile-action-bar">
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={loading || demo}
+            className="inline-flex min-h-8 items-center justify-center whitespace-nowrap rounded-lg bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-zinc-950 disabled:opacity-50"
+          >
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </button>
+          <button
+            type="button"
+            onClick={onToggleHideTest}
+            className={`inline-flex min-h-8 items-center justify-center whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+              hideTest ? 'border-amber-400/50 bg-amber-400/15 text-amber-200' : 'border-zinc-700 text-zinc-200'
+            }`}
+          >
+            Hide Test {hideTest ? 'On' : 'Off'}
+          </button>
+          <a
+            href={BASEROW_APP_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex min-h-8 items-center justify-center whitespace-nowrap rounded-lg border border-sky-400/40 bg-sky-500/10 px-2.5 py-1.5 text-xs font-semibold text-sky-200"
+          >
+            Baserow ↗
+          </a>
+        </div>
+      </div>
+
+      {/* Desktop / tablet (>= 640px): original layout. */}
+      <div className="mx-auto hidden w-full max-w-6xl flex-col gap-3 px-4 py-3 sm:flex" data-testid="crm-header-desktop">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-start gap-2.5 sm:gap-3">
             <BrandMark className="mt-0.5 h-10 w-10 shrink-0 drop-shadow-[0_2px_10px_rgba(16,185,129,0.25)] sm:h-11 sm:w-11" />
             <div className="min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-400">Stu 25</p>
             <h1 className="text-lg font-semibold text-white">CRM + Daily Calendar</h1>
-            <p className="text-xs text-zinc-400">
-              {demo ? 'Demo Mode · fictional sample data' : `Last sync ${lastSyncLabel}`}
-            </p>
+            <p className="text-xs text-zinc-400">{syncLine}</p>
             </div>
           </div>
           <div className="flex shrink-0 items-start gap-2">
@@ -169,7 +249,7 @@ export function Header({
               onClick={onDisconnect}
               className="min-h-11 shrink-0 rounded-xl border border-zinc-700 px-3 text-xs font-semibold text-zinc-200"
             >
-              {demo ? 'Exit Demo' : 'Disconnect / Clear Token'}
+              {disconnectLabel}
             </button>
             <HomeCopyButton />
           </div>

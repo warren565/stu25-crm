@@ -61,6 +61,8 @@ export type LeadOutcomeInfo = {
   detail: string
   date: string
   agent: string
+  /** True when the lead was resubmitted for a re-call from Campaigns (War_Status / Kelly_Status "Re-call ..."). */
+  recall?: boolean
 }
 
 export type OutcomeHit = {
@@ -240,7 +242,7 @@ export function reconcileCalledLeadsWithBaserow(state: CalledLeadState, leads: B
   const drop = new Set<number>()
   for (const row of leads) {
     if (pendingOutcomeWrites.has(row.id)) continue
-    if (manualOutcomeFromWarStatus(row) || explicitWarStatusOutcome(row)) drop.add(row.id)
+    if (manualOutcomeFromWarStatus(row) || explicitWarStatusOutcome(row) || leadRecallInfo(row)) drop.add(row.id)
   }
   if (!drop.size) return state
   const manual = { ...(state.manual ?? {}) }
@@ -273,6 +275,46 @@ function leadStatusOutcome(row: BaserowRow): { outcome: CallOutcome | ''; dialed
   return { outcome, dialed }
 }
 
+// ---------------------------------------------------------------------------
+// Re-call resubmission (Warren, Dec 21 2026):
+// "in campaigns if a campaign is marked answered. User can still resubmit it back to the leads list for re calls"
+// Campaigns writes 'Re-call (<ISO UTC time>)' to the lead's War_Status (and Kelly_Status for Kelly campaigns).
+// ---------------------------------------------------------------------------
+
+const RECALL_STATUS = /^re[\s_-]*call\b/i
+
+export function isRecallStatus(value: string): boolean {
+  return RECALL_STATUS.test((value ?? '').trim())
+}
+
+function recallStatusMs(value: string): number {
+  const m = /\(([^)]+)\)/.exec(value)
+  if (!m) return 0
+  const raw = m[1].trim()
+  const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(raw) ? raw + 'Z' : raw
+  const ms = new Date(iso).getTime()
+  return Number.isNaN(ms) ? 0 : ms
+}
+
+/**
+ * When the lead was resubmitted for a re-call, or null when it was not.
+ * War_Status is the source of truth: if it carries any other explicit value (e.g. a later manual
+ * "Answered (manual ...)" or "Bad Lead"), a Kelly_Status "Re-call" is ignored.
+ */
+export function leadRecallInfo(row: BaserowRow): { ms: number } | null {
+  const war = leadWarStatus(row)
+  if (isRecallStatus(war)) return { ms: recallStatusMs(war) }
+  if (war) return null
+  const kelly = field(row, 'Kelly_Status', 'kelly_status').trim()
+  if (isRecallStatus(kelly)) return { ms: recallStatusMs(kelly) }
+  return null
+}
+
+/** War_Status / Kelly_Status value written when a lead is resubmitted for a re-call. */
+export function recallStatusValue(now = new Date()): string {
+  return 'Re-call (' + now.toISOString().replace(/\.\d{3}Z$/, 'Z') + ')'
+}
+
 function info(
   outcome: LeadOutcome,
   reason: LeadOutcomeInfo['reason'],
@@ -293,6 +335,17 @@ export function leadOutcomeInfo(row: BaserowRow, index: CalledPhoneIndex, state:
   const phone = leadPhoneKey(row)
   const hit = phone ? index.get(phone) : undefined
   const id = String(row.id)
+
+  // 0. Re-call resubmission: the lead is back in To Call (callable) until a NEWER outbound call
+  //    happens after the re-call time; then the normal outcome rules apply again.
+  const recall = leadRecallInfo(row)
+  const recallActive =
+    Boolean(recall) &&
+    !(pendingOutcomeWrites.has(row.id) && state.manual?.[id]) &&
+    !(hit && hit.source === 'call' && recall!.ms > 0 && hit.ms > recall!.ms)
+  if (recallActive) {
+    return { ...info('never', 'manual', 'Re-call', hit), recall: true }
+  }
 
   // 1. Manual choices. Baserow War_Status is the single source of truth across computers:
   //    an explicit War_Status (Answered / Voicemail / Not Answered, "... (manual ...)", "Not Called ...")
