@@ -3,6 +3,7 @@ import type { BaserowRow } from '../types'
 import { field, isTestPhone, isTestRow } from './fields'
 import { pacificDateKey } from './dates'
 import { hasIgnoredStatus } from './ignored'
+import { classifyCallOutcome } from './callOutcome'
 
 export type CampaignAgent = 'Kelly' | 'War' | 'Team'
 export type CampaignStatus = 'Pending' | 'Active' | 'Finalizing' | 'Completed' | 'Planned'
@@ -379,9 +380,12 @@ function deriveCampaignProgress(c: Campaign, sorted: BaserowRow[]): { status: Ca
   const vmDropRows = sorted.length - primary.length
   const primaryCalls = primary.length
   const targetCalls = c.targetCalls > 0 ? c.targetCalls : primaryCalls
-  const withSid = primary.filter(hasTwilioRecordingSid)
-  const recordingsExpected = withSid.length
-  const recordingsUploaded = withSid.filter(hasDriveRecordingUrl).length
+  // Standing Recording Upload rule (Dec 22, 2026): ONLY wait for Google Drive Recording_URL
+  // on calls where a real live human answered — never hold Finalizing open for voicemails,
+  // VM drops, or unanswered calls.
+  const answeredCalls = primary.filter((row) => classifyCallOutcome(row) === 'answered')
+  const recordingsExpected = answeredCalls.length
+  const recordingsUploaded = answeredCalls.filter(hasDriveRecordingUrl).length
   const latestCall = sorted[0] ?? null
   const baseStatus = c.status
 
@@ -419,16 +423,16 @@ function deriveCampaignProgress(c: Campaign, sorted: BaserowRow[]): { status: Ca
   } else if (status === 'Finalizing') {
     if (recordingsExpected > 0) {
       percent = Math.min(99, Math.round((recordingsUploaded / recordingsExpected) * 100))
-      stageLabel = `Uploading recordings · ${recordingsUploaded} / ${recordingsExpected} verified on Drive`
+      stageLabel = `Uploading answered recordings · ${recordingsUploaded} / ${recordingsExpected} (${percent}%) verified on Drive`
     } else {
-      percent = 95
-      stageLabel = 'Verifying CRM records & Drive uploads'
+      percent = 100
+      stageLabel = 'All leads dialed · 0 human answers to upload'
     }
   } else if (status === 'Completed') {
     percent = 100
     stageLabel =
       recordingsExpected > 0
-        ? `${primaryCalls} / ${targetCalls} leads · ${recordingsUploaded} / ${recordingsExpected} Drive recordings verified`
+        ? `${primaryCalls} / ${targetCalls} leads · ${recordingsUploaded} / ${recordingsExpected} answered Drive recordings verified`
         : `${primaryCalls} / ${targetCalls} leads dialed`
   } else {
     percent = 0
