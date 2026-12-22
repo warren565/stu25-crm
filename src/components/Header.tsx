@@ -191,12 +191,12 @@ export function Header({
           {silentRefresh ? (
             <span
               data-testid="silent-refresh-indicator"
-              title="Live data silently refreshes every 30 seconds while this tab is visible (paused while you edit a field)"
-              aria-label="Auto-refresh every 30 seconds is active"
+              title="Live data silently refreshes every 15 seconds while this tab is visible (paused while you edit a field)"
+              aria-label="Auto-refresh every 15 seconds is active"
               className="inline-flex min-h-11 items-center gap-1 px-1 text-[11px] font-semibold text-emerald-300/80"
             >
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" aria-hidden="true" />
-              30s
+              15s
             </span>
           ) : null}
           <button

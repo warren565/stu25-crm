@@ -1,3 +1,4 @@
+import { LiveIndicator } from '../components/LiveIndicator'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   CRM_FROM_NUMBER,
@@ -51,6 +52,8 @@ type Props = {
   onQueued?: () => void
   /** Bumped by App to trigger a silent reload (visibility / fast outbox polling). */
   refreshNonce?: number
+  /** Last successful live sync from App (for the Live · Updated stamp). */
+  lastUpdated?: Date | null
 }
 
 type DraftThread = { phone: string; contactName: string; businessName: string }
@@ -331,6 +334,7 @@ export function TextsView({
   onEditContact,
   onQueued,
   refreshNonce = 0,
+  lastUpdated = null,
 }: Props) {
   const [ownItems, setOwnItems] = useState<TextItem[]>(() => (demo ? buildDemoTexts() : []))
   const controlled = controlledItems !== undefined && onItemsChange !== undefined
@@ -722,6 +726,11 @@ export function TextsView({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-lg font-bold text-white">Texts</h2>
+          {!demo ? (
+            <div className="mt-1">
+              <LiveIndicator lastUpdated={lastUpdated} />
+            </div>
+          ) : null}
           <p className="text-xs text-zinc-400">
             Google Voice {CRM_FROM_NUMBER} · {unreadTotal} unread
             {unreadThreads ? ' in ' + unreadThreads + (unreadThreads === 1 ? ' conversation' : ' conversations') : ''}

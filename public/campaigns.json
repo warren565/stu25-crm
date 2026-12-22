@@ -5,15 +5,21 @@
       "id": "kelly-lv-5-lead-evening-2026-12-21",
       "name": "Las Vegas 5-Lead Evening Campaign — Dec 21, 2026",
       "agent": "Kelly",
-      "status": "pending",
+      "status": "completed",
       "date": "2026-12-21",
       "targetCalls": 5,
       "leadsGenerated": 0,
       "bookingsGenerated": 0,
-      "summary": "Kelly calling next 5 Las Vegas leads (rows 12–16) from Stu 25 line; closing outbound calls for the night after call #5.",
-      "callIds": [],
+      "summary": "Kelly dialed 5 Las Vegas leads (rows 12–16) on Dec 21, 2026, 7:35–7:51 PM CT. 5 dialed · 0 Answered · 2 Voicemail · 3 Not Answered · 0 Bookings. Two calls (Rhythms Dance Studio & Event Center, Millennium Dance Complex) hit looping automated press-1/press-2 menus and were logged Not Answered. Two reached voicemail (Studio 702, The Movement Dance Experience), where Kelly left / pitched a message. Dance Connection rang out with no answer, so there is no recording for that call.",
+      "callIds": [
+        88,
+        89,
+        90,
+        91,
+        92
+      ],
       "startRowId": 87,
-      "notes": "Pending: calls and recordings appear here as they are logged. Status flips to Completed once all 5 calls finish."
+      "notes": "Completed at 7:51 PM CT. All 5 calls logged in Call Recordings (rows 88–92); the 4 recorded calls have playable Drive recordings. All 5 leads updated in Las Vegas Leads: Voicemail and Not Answered leads go back into To Call to be re-called."
     },
     {
       "id": "kelly-lv-10-lead-test-2026-12-21",

@@ -122,6 +122,7 @@ import {
 } from './types'
 import { BillsView } from './views/BillsView'
 import { CampaignsView } from './views/CampaignsView'
+import { LIVE_POLL_MS, refreshLiveCampaignSeed, useLiveCampaignSeed } from './lib/liveCampaigns'
 import { BookingsView } from './views/BookingsView'
 import { CalendarView } from './views/CalendarView'
 import { CallbacksView } from './views/CallbacksView'
@@ -158,6 +159,7 @@ export default function App() {
   const [loading, setLoading] = useState(() => Boolean(initialToken()))
   const [error, setError] = useState('')
   const [lastSync, setLastSync] = useState<Date | null>(null)
+  const campaignSeed = useLiveCampaignSeed()
   // Always land on Overview on a fresh open or browser refresh (ignore any #tab hash or last tab).
   // In-app tab switches and the silent 30s background refresh never touch this.
   const [tab, setTab] = useState<TabId>(() => {
@@ -955,7 +957,12 @@ export default function App() {
     }
   }, [demo, token])
 
-  // Always-on silent 30-second background refresh (live mode only).
+  // Load the deployed campaigns.json once on open (live + demo), then keep it fresh via the 15s poll.
+  useEffect(() => {
+    void refreshLiveCampaignSeed()
+  }, [])
+
+  // Always-on silent 15-second background refresh (live mode only).
   useEffect(() => {
     if (demo || !token) return
     const isEditing = () => {
@@ -973,8 +980,10 @@ export default function App() {
       }
       silentRefreshDeferred.current = false
       void loadLive(token)
+      void refreshLiveCampaignSeed()
+      window.dispatchEvent(new Event(SILENT_REFRESH_EVENT))
     }
-    const id = window.setInterval(tick, 30_000)
+    const id = window.setInterval(tick, LIVE_POLL_MS)
     // Run a deferred refresh shortly after Warren finishes inline editing.
     const onFocusOut = () => {
       if (!silentRefreshDeferred.current) return
@@ -1014,6 +1023,7 @@ export default function App() {
       }
       if (liveFetchInFlight.current > 0) return
       void loadLive(token)
+      void refreshLiveCampaignSeed()
       window.dispatchEvent(new Event(SILENT_REFRESH_EVENT))
     }
     const onVisibility = () => {
@@ -1585,6 +1595,7 @@ export default function App() {
         {tab === 'email' ? <EmailView token={token} data={data} demo={demo} /> : null}
         {tab === 'texts' ? (
           <TextsView
+            lastUpdated={lastSync}
             token={token}
             demo={demo}
             openTarget={textTarget}
@@ -1640,6 +1651,9 @@ export default function App() {
         ) : null}
         {tab === 'campaigns' ? (
           <CampaignsView
+            seed={campaignSeed}
+            lastUpdated={lastSync}
+            live={!demo}
             recordings={data.recordings}
             bookings={activeData.bookings}
             hideTest={hideTest}

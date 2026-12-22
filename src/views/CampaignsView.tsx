@@ -1,3 +1,4 @@
+import { LiveIndicator } from '../components/LiveIndicator'
 import { useEffect, useMemo, useState } from 'react'
 import { formatDuration, formatTimestamp, pacificDateKey } from '../lib/dates'
 import { countTestRows, field, isTestRow } from '../lib/fields'
@@ -39,6 +40,10 @@ import {
 } from './RecordingsView'
 
 type Props = {
+  /** Live campaign list from campaigns.json (falls back to the bundled seed). */
+  seed?: Campaign[]
+  lastUpdated?: Date | null
+  live?: boolean
   recordings: BaserowRow[]
   bookings: BaserowRow[]
   hideTest?: boolean
@@ -787,6 +792,9 @@ export function CampaignsView({
   recordings,
   bookings,
   hideTest = false,
+  seed,
+  lastUpdated = null,
+  live = true,
   contacts = {},
   businessOverrides = {},
   onEditBusiness,
@@ -826,8 +834,8 @@ export function CampaignsView({
   }
 
   const { campaigns, outbound } = useMemo(
-    () => buildCampaigns({ recordings, bookings, hideTest, state }),
-    [recordings, bookings, hideTest, state],
+    () => buildCampaigns({ recordings, bookings, hideTest, state, seed }),
+    [recordings, bookings, hideTest, state, seed],
   )
   const bookingPhones = useMemo(() => bookingPhoneSet(bookings), [bookings])
 
@@ -888,6 +896,9 @@ export function CampaignsView({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold text-white">Campaigns — Managed by War</h2>
+          <div className="mt-1">
+            <LiveIndicator lastUpdated={lastUpdated} live={live} />
+          </div>
           <p className="text-sm text-zinc-400">
             Outbound campaigns you delegate. Every call is sorted into Answered, Voicemail, or Not Answered. Each campaign opens on All calls so every recording can be played; tap a bucket to narrow down.
           </p>
