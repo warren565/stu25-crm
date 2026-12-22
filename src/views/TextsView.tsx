@@ -122,6 +122,42 @@ function Bubble({ msg, unread, sending }: { msg: TextItem; unread: boolean; send
   )
 }
 
+/* ------------------------------------------------------------------------------------------
+ * Auto-mark opened conversations as Read.
+ * Baserow PATCHes for text Status are deduplicated per row id: while a write for a row is in
+ * flight, the same Status is never sent again for that row, and a different Status (e.g. an
+ * explicit Mark Unread right after an auto Read) waits for the earlier write and goes after it,
+ * so the last intentional change always wins in Baserow.
+ * ---------------------------------------------------------------------------------------- */
+const statusWrites = new Map<number, { status: 'Read' | 'Unread'; promise: Promise<void> }>()
+
+function writeStatuses(token: string, tableId: number, rowIds: number[], status: 'Read' | 'Unread'): Promise<void> {
+  const fresh: number[] = []
+  const waits: Promise<void>[] = []
+  for (const id of rowIds) {
+    if (id <= 0) continue
+    const cur = statusWrites.get(id)
+    if (cur && cur.status === status) {
+      waits.push(cur.promise)
+      continue
+    }
+    if (cur) waits.push(cur.promise.catch(() => undefined))
+    fresh.push(id)
+  }
+  if (fresh.length) {
+    const prior = Promise.all(waits).then(() => undefined)
+    const promise = prior.then(() => patchTextStatus(token, tableId, fresh, status))
+    const entry = { status, promise }
+    for (const id of fresh) statusWrites.set(id, entry)
+    const clear = () => {
+      for (const id of fresh) if (statusWrites.get(id) === entry) statusWrites.delete(id)
+    }
+    promise.then(clear, clear)
+    waits.push(promise)
+  }
+  return Promise.all(waits).then(() => undefined)
+}
+
 const inputClass =
   'min-h-11 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-[16px] text-zinc-100 outline-none ring-emerald-400/40 placeholder:text-zinc-500 focus:ring-2 sm:text-sm'
 
@@ -504,21 +540,78 @@ export function TextsView({
     return q ? open.messages.filter((m) => m.body.toLowerCase().includes(q)) : open.messages
   }, [open, threadQuery])
 
-  async function setThreadStatus(thread: TextThread, status: 'Read' | 'Unread') {
-    const targets = thread.messages.filter((m) => m.direction === 'inbound' && (status === 'Unread' || isUnreadText(m, state)))
-    if (targets.length === 0) return
-    const next: TextLocalState = { status: { ...state.status } }
-    for (const m of targets) next.status[m.messageId] = status.toLowerCase()
+  /** Threads the user explicitly marked Unread while they stay open: auto-read must not undo that. */
+  const keptUnread = useRef<Set<string>>(new Set())
+  /** Latest read/unread choices, so background-driven auto-read never works from a stale copy. */
+  const stateRef = useRef(state)
+  stateRef.current = state
+
+  function saveLocalStatus(targets: TextItem[], status: 'read' | 'unread') {
+    const base = stateRef.current
+    const next: TextLocalState = { status: { ...base.status } }
+    for (const m of targets) next.status[m.messageId] = status
+    stateRef.current = next
     setState(next)
     writeTextState(next)
+  }
+
+  async function setThreadStatus(thread: TextThread, status: 'Read' | 'Unread') {
+    const targets = thread.messages.filter((m) => m.direction === 'inbound' && (status === 'Unread' || isUnreadText(m, stateRef.current)))
+    if (status === 'Unread') keptUnread.current.add(thread.phone)
+    else keptUnread.current.delete(thread.phone)
+    if (targets.length === 0) return
+    saveLocalStatus(targets, status === 'Read' ? 'read' : 'unread')
     if (!tableId || demo) return
     try {
-      await patchTextStatus(token, tableId, targets.map((m) => m.id), status)
+      await writeStatuses(token, tableId, targets.map((m) => m.id), status)
       setNotice('')
     } catch {
       setNotice('Saved on this device. Baserow could not be updated, so other devices may not see it yet.')
     }
   }
+
+  // Opening a conversation (list tap, or a Text button elsewhere in the CRM) marks its unread
+  // texts Read automatically, and so does a new unread text that arrives while it is open on screen.
+  // Nothing is auto-marked until a conversation is actually open (the list alone never marks).
+  const openRef = useRef(open)
+  openRef.current = open
+  const autoReadOpenThread = useCallback(() => {
+    const thread = openRef.current
+    if (!thread || thread.messages.length === 0) return
+    if (document.visibilityState !== 'visible') return
+    if (keptUnread.current.has(thread.phone)) return
+    const targets = thread.messages.filter((m) => isUnreadText(m, stateRef.current))
+    if (targets.length === 0) return
+    saveLocalStatus(targets, 'read')
+    if (!tableId || demo) return
+    writeStatuses(token, tableId, targets.map((m) => m.id), 'Read').then(
+      () => setNotice(''),
+      () => setNotice('Saved on this device. Baserow could not be updated, so other devices may not see it yet.'),
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tableId, demo, token])
+
+  const openUnreadKey = open ? open.phone + ':' + open.messages.map((m) => m.messageId + '=' + (state.status[m.messageId] ?? m.status)).join('|') : ''
+  useEffect(() => {
+    autoReadOpenThread()
+  }, [openUnreadKey, autoReadOpenThread])
+
+  // If the conversation was open while the browser tab was hidden, mark it Read once it is shown again.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') autoReadOpenThread()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [autoReadOpenThread])
+
+  // Leaving a conversation (back to the list, or switching to another one) clears its Mark Unread guard.
+  const prevOpenPhone = useRef<string | null>(null)
+  useEffect(() => {
+    const prev = prevOpenPhone.current
+    if (prev && prev !== openPhone) keptUnread.current.delete(prev)
+    prevOpenPhone.current = openPhone
+  }, [openPhone])
 
   function openThread(thread: TextThread) {
     setOpenPhone(thread.phone)
