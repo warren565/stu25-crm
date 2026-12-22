@@ -18,7 +18,9 @@ import {
 } from './lib/emails'
 import { CONTACTS_EVENT as CONTACTS_EVENT_FOR_EMAIL } from './lib/contacts'
 import { OPEN_TEXT_EVENT, type TextTarget } from './lib/textCompose'
-import { TEXT_STATE_EVENT, buildDemoTexts, countUnreadTexts, fetchTexts, readTextState, type TextItem } from './lib/texts'
+import { TEXTS_TABLE_ID, TEXT_STATE_EVENT, buildDemoTexts, countUnreadTexts, fetchTexts, patchTextNotes, readTextState, type TextItem } from './lib/texts'
+import { upsertAutoReplyPausedNote } from './lib/autoReplies'
+import { stripMediaMarkers } from './lib/textMedia'
 import { buildDemoData } from './data/demo'
 
 const SILENT_REFRESH_EVENT = 'stu25-silent-refresh'
@@ -1440,6 +1442,25 @@ export default function App() {
     }
   }, [])
 
+  async function setAutoReplyPaused(row: TextItem, paused: boolean): Promise<void> {
+    const prevRaw = row.rawNotes ?? row.notes ?? ''
+    const nextRaw = upsertAutoReplyPausedNote(prevRaw, paused)
+    const nextClean = stripMediaMarkers(nextRaw)
+    setTextItems((prev) =>
+      prev.map((item) => (item.id === row.id ? { ...item, notes: nextClean, rawNotes: nextRaw } : item)),
+    )
+    if (!demo && token) {
+      try {
+        await patchTextNotes(token, TEXTS_TABLE_ID, row.id, nextRaw)
+      } catch (err) {
+        setTextItems((prev) =>
+          prev.map((item) => (item.id === row.id ? { ...item, notes: row.notes, rawNotes: prevRaw } : item)),
+        )
+        throw err
+      }
+    }
+  }
+
   const textsUnread = useMemo(() => {
     void textVersion
     return countUnreadTexts(textItems, readTextState())
@@ -1676,6 +1697,15 @@ export default function App() {
             onRestoreBadLeadCall={restoreBadLeadFromCall}
             businessOverrides={businessOverrides}
             onEditBusiness={(table, row, business) => void editBusiness(table, row, business)}
+            textMessages={textItems}
+            onSetAutoReplyPaused={setAutoReplyPaused}
+            onRefresh={() => {
+              if (token && !demo) {
+                setLoading(true)
+                void loadLive(token)
+              }
+            }}
+            demo={demo}
           />
         ) : null}
         {tab === 'signwell' ? (

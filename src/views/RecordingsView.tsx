@@ -8,6 +8,9 @@ import { contactNameCleared, contactNameFor, isInboundCall, rowPhone, type Conta
 import { HEARD_CALLS_EVENT, readHeardCalls, setCallHeard, writeHeardCalls } from '../lib/heardCalls'
 import { BadLeadButton } from '../components/BadLeadButton'
 import { CallButton, TextButton, Card, EmptyState, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
+import { AutoRepliesPanel } from '../components/AutoRepliesPanel'
+import { buildAutoReplyThreads } from '../lib/autoReplies'
+import type { TextItem } from '../lib/texts'
 
 type Props = {
   recordings: BaserowRow[]
@@ -23,6 +26,12 @@ type Props = {
   isBadLeadCall?: (row: BaserowRow) => boolean
   onMarkBadLeadCall?: (row: BaserowRow) => void
   onRestoreBadLeadCall?: (row: BaserowRow) => void
+  /** Baserow Text Messages (1399328) rows for the Calls -> Auto Replies section. */
+  textMessages?: TextItem[]
+  /** Live Baserow PATCH handler for Stop / Resume Auto-Replies. */
+  onSetAutoReplyPaused?: (row: TextItem, paused: boolean) => Promise<void>
+  onRefresh?: () => void
+  demo?: boolean
 }
 
 const AGENTS = ['War', 'Michelle', 'Kelly']
@@ -357,7 +366,20 @@ export function RecordingsView({
   isBadLeadCall,
   onMarkBadLeadCall,
   onRestoreBadLeadCall,
+  textMessages = [],
+  onSetAutoReplyPaused,
+  onRefresh,
+  demo = false,
 }: Props) {
+  const [section, setSection] = useState<'recordings' | 'auto-replies'>('recordings')
+  const autoReplyThreads = useMemo(
+    () => buildAutoReplyThreads(textMessages, allRecordings, contacts, hideTest),
+    [textMessages, allRecordings, contacts, hideTest],
+  )
+  const activeAutoRepliesCount = useMemo(
+    () => autoReplyThreads.filter((t) => t.status === 'active').length,
+    [autoReplyThreads],
+  )
   // Warren wants the Calls tab to show ONLY inbound calls. Outbound rows stay in Baserow, just hidden here.
   const recordings = useMemo(() => allRecordings.filter(isInboundCall), [allRecordings])
   const [query, setQuery] = useState('')
@@ -424,6 +446,69 @@ export function RecordingsView({
 
   return (
     <section className="space-y-4">
+      {/* Segmented sub-tab toggle: Call Recordings | Auto Replies */}
+      <div
+        role="tablist"
+        aria-label="Calls sections"
+        className="grid grid-cols-2 gap-1 rounded-2xl border border-zinc-800 bg-zinc-900/90 p-1"
+      >
+        <button
+          type="button"
+          role="tab"
+          data-testid="calls-subtab-recordings"
+          aria-selected={section === 'recordings'}
+          onClick={() => setSection('recordings')}
+          className={
+            'flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold transition-colors ' +
+            (section === 'recordings'
+              ? 'bg-zinc-800 text-white shadow-sm'
+              : 'text-zinc-400 hover:text-zinc-200')
+          }
+        >
+          <span>Call Recordings</span>
+          {unheardRealCount > 0 ? (
+            <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-zinc-700 px-1.5 py-0.5 text-[11px] font-bold text-zinc-100">
+              {unheardRealCount}
+            </span>
+          ) : null}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          data-testid="calls-subtab-auto-replies"
+          aria-selected={section === 'auto-replies'}
+          onClick={() => setSection('auto-replies')}
+          className={
+            'flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold transition-colors ' +
+            (section === 'auto-replies'
+              ? 'bg-emerald-500/20 text-emerald-100 ring-1 ring-emerald-400/40'
+              : 'text-zinc-400 hover:text-zinc-200')
+          }
+        >
+          <span>Auto Replies</span>
+          <span
+            data-testid="auto-replies-badge"
+            className={
+              'inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold ' +
+              (activeAutoRepliesCount > 0
+                ? 'bg-emerald-500 text-zinc-950'
+                : 'bg-zinc-800 text-zinc-400')
+            }
+          >
+            {activeAutoRepliesCount}
+          </span>
+        </button>
+      </div>
+
+      {section === 'auto-replies' ? (
+        <AutoRepliesPanel
+          threads={autoReplyThreads}
+          onSetPaused={onSetAutoReplyPaused}
+          onRefresh={onRefresh}
+          demo={demo}
+        />
+      ) : (
+        <>
       <div>
         <h2 className="text-xl font-semibold text-white">
           Inbound Calls{' '}
@@ -579,6 +664,8 @@ export function RecordingsView({
             )
           })}
         </div>
+      )}
+        </>
       )}
     </section>
   )

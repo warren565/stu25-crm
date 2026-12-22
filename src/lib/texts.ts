@@ -29,6 +29,8 @@ export type TextItem = {
   status: string
   source: string
   notes: string
+  /** Original Notes value from Baserow (preserving any [[mms-media]] markers for safe PATCHes). */
+  rawNotes?: string
   /** MMS image attachments (empty for plain texts). */
   media: TextMedia[]
 }
@@ -98,6 +100,7 @@ export function toTextItem(row: BaserowRow): TextItem {
     status,
     source: str(row.Source),
     notes: stripMediaMarkers(str(row.Notes)),
+    rawNotes: str(row.Notes),
     media: extractTextMedia(row),
   }
 }
@@ -137,6 +140,21 @@ export async function patchTextStatus(rawToken: string, tableId: number, rowIds:
     )
     if (!response.ok) throw new Error('Baserow update failed (' + response.status + ').')
   }
+}
+
+export async function patchTextNotes(rawToken: string, tableId: number, rowId: number, notes: string): Promise<void> {
+  const token = cleanToken(rawToken)
+  if (!token) throw new Error('No Baserow token.')
+  const response = await fetch(
+    BASEROW_ORIGIN + '/api/database/rows/table/' + tableId + '/' + rowId + '/?user_field_names=true',
+    {
+      method: 'PATCH',
+      headers: { Authorization: 'Token ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ Notes: notes }),
+      cache: 'no-store',
+    },
+  )
+  if (!response.ok) throw new Error('Baserow update failed (' + response.status + ').')
 }
 
 export function readTextState(): TextLocalState {
@@ -312,6 +330,7 @@ export function buildDemoTexts(now = Date.now()): TextItem[] {
     body: string,
     mins: number,
     status: string,
+    notes = '',
   ): TextItem => ({
     id,
     messageId: 'demo-text-' + id,
@@ -323,13 +342,17 @@ export function buildDemoTexts(now = Date.now()): TextItem[] {
     sentAt: ago(mins),
     status,
     source: direction === 'outbound' ? 'crm_outbox' : 'google_voice',
-    notes: '',
+    notes,
+    rawNotes: notes,
     media: [],
   })
   return [
-    mk(1, '(555) 010-1001', 'Sample Owner', 'DEMO Sample Cafe North', 'outbound', 'Hi! This is Warren with Stu 25. We make short videos for local businesses. Open to a quick chat?', 300, 'sent'),
-    mk(2, '(555) 010-1001', 'Sample Owner', 'DEMO Sample Cafe North', 'inbound', 'Sure, what would that look like?', 240, 'unread'),
-    mk(3, '(555) 010-1002', '', 'DEMO Desert Sample Salon', 'inbound', 'Can you send pricing for the social media package?', 90, 'unread'),
-    mk(4, '(555) 010-2001', 'Demo Customer', 'DEMO Sample Booking', 'outbound', 'Thanks for booking! See you tomorrow at 10 AM.', 30, 'outbox_pending'),
+    mk(1, '(555) 010-1001', 'Sample Owner', 'DEMO Sample Cafe North', 'inbound', 'Hey got a missed call from this number — who is this?', 42, 'read'),
+    mk(2, '(555) 010-1001', 'Sample Owner', 'DEMO Sample Cafe North', 'outbound', 'Hey! This is Kelly with Stu 25 in Vegas. We help local spots grow with short-form reels and video — open to a quick 10-min chat with Warren this week?', 40, 'sent', 'auto_agent=Kelly; campaign_sms=true; reply_to_row=1'),
+    mk(3, '(555) 010-1001', 'Sample Owner', 'DEMO Sample Cafe North', 'inbound', 'Sure, what days work for Warren?', 18, 'unread'),
+    mk(4, '(555) 010-1001', 'Sample Owner', 'DEMO Sample Cafe North', 'outbound', 'Awesome! Warren has slots tomorrow afternoon or Thursday morning — grab any time that fits here: https://calendly.com/stu25', 16, 'outbox_pending', 'auto_agent=Kelly; campaign_sms=true; reply_to_row=3'),
+    mk(5, '(555) 010-1002', 'Alex Rivera', 'DEMO Desert Sample Auto', 'inbound', 'Just saw your voicemail about our website. What do you guys do?', 95, 'read'),
+    mk(6, '(555) 010-1002', 'Alex Rivera', 'DEMO Desert Sample Auto', 'outbound', 'Hey Alex, this is War with Stu 25. Noticed your current site looks a bit dated on mobile — we build fast modern sites for Vegas shops. Want to hop on a quick call with Warren?', 92, 'sent', 'auto_agent=War; campaign_sms=true; reply_to_row=5'),
+    mk(7, '(555) 010-2001', 'Demo Customer', 'DEMO Sample Booking', 'outbound', 'Thanks for booking! See you tomorrow at 10 AM.', 30, 'outbox_pending'),
   ]
 }
