@@ -2,29 +2,42 @@
   "version": 1,
   "campaigns": [
     {
+      "id": "kelly-lv-stop-at-10-humans-2026-12-22-1204",
+      "name": "Kelly Las Vegas Stop-at-10-Live-Humans Power Dialer — 2026-12-22",
+      "agent": "Kelly",
+      "status": "Pending",
+      "date": "2026-12-22",
+      "targetCalls": 269,
+      "leadsGenerated": 0,
+      "bookingsGenerated": 0,
+      "summary": "Kelly rolling concurrent power dialer on the direct Twilio->Gemini bridge (concurrency 15); keeps dialing eligible uncalled Las Vegas leads until 10 live humans are connected.",
+      "startRowId": 137,
+      "notes": "Registered Pending at campaign start (startRowId=137). Each call streams to Call Recordings in real time."
+    },
+    {
       "id": "war-lv-10-lead-concurrent-2026-12-22",
-      "name": "War Las Vegas 10-Lead Concurrent Campaign \u2014 Dec 22, 2026",
+      "name": "War Las Vegas 10-Lead Concurrent Campaign — Dec 22, 2026",
       "agent": "War",
       "status": "Pending",
       "date": "2026-12-22",
       "targetCalls": 10,
       "leadsGenerated": 0,
       "bookingsGenerated": 0,
-      "summary": "War concurrent 10-lead Las Vegas website-outreach batch (rows 3, 27\u201335) with P0 post-gate reply nudge, P1 bare-greeting debounce, tuned loop-killer credit guard, and VM drop trailing pause.",
+      "summary": "War concurrent 10-lead Las Vegas website-outreach batch (rows 3, 27–35) with P0 post-gate reply nudge, P1 bare-greeting debounce, tuned loop-killer credit guard, and VM drop trailing pause.",
       "callIds": [],
       "startRowId": 123,
       "notes": "Registered Pending at start of concurrent 10-lead batch (startRowId=123). Automatic CRM progress bar tracks Pending -> Finalizing -> Completed live from Baserow Call Recordings."
     },
     {
       "id": "kelly-lv-10-lead-morning-2026-12-22",
-      "name": "Las Vegas 10-Lead Morning Campaign \u2014 Dec 22, 2026",
+      "name": "Las Vegas 10-Lead Morning Campaign — Dec 22, 2026",
       "agent": "Kelly",
       "status": "Completed",
       "date": "2026-12-22",
       "targetCalls": 10,
       "leadsGenerated": 0,
       "bookingsGenerated": 0,
-      "summary": "Kelly dialed 10 Las Vegas leads (rows 17\u201326) on Dec 22, 2026, 10:03\u201310:22 AM PT. 10 dialed \u00b7 1 live answer (Nemea Boxing, callee hung up after ~6s) \u00b7 4 voicemails (3 VM drops delivered, 1 not delivered: Twilio AMD returned empty for One Kick's Gym) \u00b7 5 not answered (including 1 AI receptionist at NAK Muay Thai) \u00b7 0 bookings.",
+      "summary": "Kelly dialed 10 Las Vegas leads (rows 17–26) on Dec 22, 2026, 10:03–10:22 AM PT. 10 dialed · 1 live answer (Nemea Boxing, callee hung up after ~6s) · 4 voicemails (3 VM drops delivered, 1 not delivered: Twilio AMD returned empty for One Kick's Gym) · 5 not answered (including 1 AI receptionist at NAK Muay Thai) · 0 bookings.",
       "callIds": [
         110,
         111,
@@ -46,14 +59,14 @@
     },
     {
       "id": "kelly-lv-5-lead-evening-2026-12-21",
-      "name": "Las Vegas 5-Lead Evening Campaign \u2014 Dec 21, 2026",
+      "name": "Las Vegas 5-Lead Evening Campaign — Dec 21, 2026",
       "agent": "Kelly",
       "status": "completed",
       "date": "2026-12-21",
       "targetCalls": 5,
       "leadsGenerated": 0,
       "bookingsGenerated": 0,
-      "summary": "Kelly dialed 5 Las Vegas leads (rows 12\u201316) on Dec 21, 2026, 7:35\u20137:51 PM CT. 5 dialed \u00b7 0 Answered \u00b7 2 Voicemail \u00b7 3 Not Answered \u00b7 0 Bookings. Two calls (Rhythms Dance Studio & Event Center, Millennium Dance Complex) hit looping automated press-1/press-2 menus and were logged Not Answered. Two reached voicemail (Studio 702, The Movement Dance Experience), where Kelly left / pitched a message. Dance Connection rang out with no answer, so there is no recording for that call.",
+      "summary": "Kelly dialed 5 Las Vegas leads (rows 12–16) on Dec 21, 2026, 7:35–7:51 PM CT. 5 dialed · 0 Answered · 2 Voicemail · 3 Not Answered · 0 Bookings. Two calls (Rhythms Dance Studio & Event Center, Millennium Dance Complex) hit looping automated press-1/press-2 menus and were logged Not Answered. Two reached voicemail (Studio 702, The Movement Dance Experience), where Kelly left / pitched a message. Dance Connection rang out with no answer, so there is no recording for that call.",
       "callIds": [
         88,
         89,
@@ -62,18 +75,18 @@
         92
       ],
       "startRowId": 87,
-      "notes": "Completed at 7:51 PM CT. All 5 calls logged in Call Recordings (rows 88\u201392); the 4 recorded calls have playable Drive recordings. All 5 leads updated in Las Vegas Leads: Voicemail and Not Answered leads go back into To Call to be re-called."
+      "notes": "Completed at 7:51 PM CT. All 5 calls logged in Call Recordings (rows 88–92); the 4 recorded calls have playable Drive recordings. All 5 leads updated in Las Vegas Leads: Voicemail and Not Answered leads go back into To Call to be re-called."
     },
     {
       "id": "kelly-lv-10-lead-test-2026-12-21",
-      "name": "Las Vegas 10-Lead Test Campaign \u2014 Dec 21, 2026",
+      "name": "Las Vegas 10-Lead Test Campaign — Dec 21, 2026",
       "agent": "Kelly",
       "status": "Completed",
       "date": "2026-12-21",
       "targetCalls": 10,
       "leadsGenerated": 0,
       "bookingsGenerated": 0,
-      "summary": "Kelly dialed 10 Las Vegas leads on Dec 21, 2026, 4:18\u20134:29 PM PT. 10 dialed \u00b7 8 voicemails \u00b7 1 IVR menu \u00b7 1 live answer \u00b7 0 booked \u00b7 0 interested. The one live answer (Prodigy Training Center) hung up before the offer. Voicemail detection missed one voicemail (Elite Ballroom) and 7 of the 10 saved recordings were the previous call's audio; all 10 recordings were re-fetched from Twilio by their true recording IDs and are playable here.",
+      "summary": "Kelly dialed 10 Las Vegas leads on Dec 21, 2026, 4:18–4:29 PM PT. 10 dialed · 8 voicemails · 1 IVR menu · 1 live answer · 0 booked · 0 interested. The one live answer (Prodigy Training Center) hung up before the offer. Voicemail detection missed one voicemail (Elite Ballroom) and 7 of the 10 saved recordings were the previous call's audio; all 10 recordings were re-fetched from Twilio by their true recording IDs and are playable here.",
       "callIds": [
         77,
         78,
