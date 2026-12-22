@@ -2,6 +2,20 @@
   "version": 1,
   "campaigns": [
     {
+      "id": "kelly-lv-5-lead-evening-2026-12-21",
+      "name": "Las Vegas 5-Lead Evening Campaign — Dec 21, 2026",
+      "agent": "Kelly",
+      "status": "pending",
+      "date": "2026-12-21",
+      "targetCalls": 5,
+      "leadsGenerated": 0,
+      "bookingsGenerated": 0,
+      "summary": "Kelly calling next 5 Las Vegas leads (rows 12–16) from Stu 25 line; closing outbound calls for the night after call #5.",
+      "callIds": [],
+      "startRowId": 87,
+      "notes": "Pending: calls and recordings appear here as they are logged. Status flips to Completed once all 5 calls finish."
+    },
+    {
       "id": "kelly-lv-10-lead-test-2026-12-21",
       "name": "Las Vegas 10-Lead Test Campaign — Dec 21, 2026",
       "agent": "Kelly",
@@ -11,7 +25,18 @@
       "leadsGenerated": 0,
       "bookingsGenerated": 0,
       "summary": "Kelly dialed 10 Las Vegas leads on Dec 21, 2026, 4:18–4:29 PM PT. 10 dialed · 8 voicemails · 1 IVR menu · 1 live answer · 0 booked · 0 interested. The one live answer (Prodigy Training Center) hung up before the offer. Voicemail detection missed one voicemail (Elite Ballroom) and 7 of the 10 saved recordings were the previous call's audio; all 10 recordings were re-fetched from Twilio by their true recording IDs and are playable here.",
-      "callIds": [77, 78, 79, 80, 81, 82, 83, 84, 85, 86],
+      "callIds": [
+        77,
+        78,
+        79,
+        80,
+        81,
+        82,
+        83,
+        84,
+        85,
+        86
+      ],
       "notes": "Booking window locked to Wed, Dec 23 and beyond. All 10 leads marked Called in Las Vegas Leads."
     }
   ]
