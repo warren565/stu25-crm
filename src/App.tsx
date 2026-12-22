@@ -26,6 +26,7 @@ const CASCADE_TABLES = { bookings: 1398837, callbacks: 1398838, recordings: 1398
 import {
   updateBookingStatusAndNotes,
   fetchCrmData,
+  baserowRateLimitedUntil,
   updateBookingStatus,
   updateBusinessName,
   updateRecordingName,
@@ -53,6 +54,8 @@ import {
 } from './lib/badLeads'
 import {
   readCalledLeads,
+  reconcileCalledLeadsWithBaserow,
+  setLeadOutcomePending,
   setManualOutcomeLocal,
   writeCalledLeads,
   warStatusForManualOutcome,
@@ -106,14 +109,12 @@ import {
 import {
   clearToken,
   consumeHashToken,
-  readAutoRefresh,
   readHideTest,
   readToken,
   saveToken,
   writeFlag,
 } from './lib/storage'
 import {
-  AUTO_REFRESH_KEY,
   EMPTY_DATA,
   HIDE_TEST_KEY,
   type BaserowRow,
@@ -172,7 +173,6 @@ export default function App() {
     return 'overview'
   })
   const [hideTest, setHideTest] = useState(readHideTest)
-  const [autoRefresh, setAutoRefresh] = useState(readAutoRefresh)
   const [ignoredState, setIgnoredState] = useState<IgnoredState>(readIgnoredState)
   const [ignoreNotice, setIgnoreNotice] = useState('')
   const [ignoredSignWell, setIgnoredSignWell] = useState<IgnoredState>(readIgnoredSignWell)
@@ -225,12 +225,16 @@ export default function App() {
     saveCalledLeads(setManualOutcomeLocal(readCalledLeads(), row, outcome))
     const value = warStatusForManualOutcome(row, outcome)
     if (demo || !token || value === null) return
+    // Optimistic: this device's choice shows while its Baserow PATCH is in flight.
+    setLeadOutcomePending(row.id, true)
     await enqueueWrite(row.id, async () => {
       try {
         await updateLeadWarStatus(token, row.id, value)
         setLocalLeadWarStatus(new Set([row.id]), value)
       } catch {
         setBadLeadNotice('Outcome saved on this device. Baserow could not be updated.')
+      } finally {
+        setLeadOutcomePending(row.id, false)
       }
     })
   }
@@ -919,7 +923,7 @@ export default function App() {
   const liveFetchInFlight = useRef(0)
   const silentRefreshDeferred = useRef(false)
 
-  const loadLive = useCallback(async (activeToken: string) => {
+  const loadLive = useCallback(async (activeToken: string, silent = false) => {
     liveFetchInFlight.current += 1
     try {
       const next = await fetchCrmData(activeToken)
@@ -927,13 +931,27 @@ export default function App() {
       setLastSync(new Date())
       setError('')
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to load Baserow data.'
-      setError(message)
+      // Background refreshes stay silent: keep showing the last good data, the next tick retries.
+      if (!silent) {
+        const message = err instanceof Error ? err.message : 'Unable to load Baserow data.'
+        setError(message)
+      }
     } finally {
       liveFetchInFlight.current = Math.max(0, liveFetchInFlight.current - 1)
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }, [])
+
+  // Baserow is the source of truth for lead outcomes: once leads load, drop this browser's stale
+  // local manual choices for any lead whose War_Status is explicit.
+  useEffect(() => {
+    if (!data.leads.length) return
+    setCalledLeads((prev) => {
+      const next = reconcileCalledLeadsWithBaserow(prev, data.leads)
+      if (next !== prev) writeCalledLeads(next)
+      return next
+    })
+  }, [data.leads])
 
   useEffect(() => {
     if (demo || !token) return
@@ -969,12 +987,12 @@ export default function App() {
     return () => window.removeEventListener('online', onOnline)
   }, [demo, token])
 
-  // Load the deployed campaigns.json once on open (live + demo), then keep it fresh via the 15s poll.
+  // Load the deployed campaigns.json once on open (live + demo), then keep it fresh via the 10s poll.
   useEffect(() => {
     void refreshLiveCampaignSeed()
   }, [])
 
-  // Always-on silent 15-second background refresh (live mode only).
+  // Always-on silent 10-second background refresh (live mode only, no toggle).
   useEffect(() => {
     if (demo || !token) return
     const isEditing = () => {
@@ -986,12 +1004,13 @@ export default function App() {
     const tick = () => {
       if (document.visibilityState !== 'visible') return
       if (liveFetchInFlight.current > 0) return
+      if (Date.now() < baserowRateLimitedUntil()) return
       if (isEditing()) {
         silentRefreshDeferred.current = true
         return
       }
       silentRefreshDeferred.current = false
-      void loadLive(token)
+      void loadLive(token, true)
       void refreshLiveCampaignSeed()
       void syncContactsWithBaserow(token)
       window.dispatchEvent(new Event(SILENT_REFRESH_EVENT))
@@ -1035,7 +1054,8 @@ export default function App() {
         return
       }
       if (liveFetchInFlight.current > 0) return
-      void loadLive(token)
+      if (Date.now() < baserowRateLimitedUntil()) return
+      void loadLive(token, true)
       void refreshLiveCampaignSeed()
       window.dispatchEvent(new Event(SILENT_REFRESH_EVENT))
     }
@@ -1098,14 +1118,6 @@ export default function App() {
       window.clearInterval(id)
     }
   }, [demo, token, outboxPending, outboxBump])
-
-  useEffect(() => {
-    if (!autoRefresh || demo || !token) return
-    const id = window.setInterval(() => {
-      void loadLive(token)
-    }, 3 * 60 * 1000)
-    return () => window.clearInterval(id)
-  }, [autoRefresh, demo, loadLive, token])
 
   useEffect(() => {
     function onHashChange() {
@@ -1478,7 +1490,6 @@ export default function App() {
         lastSyncLabel={lastSync ? formatPacificStamp(lastSync) : 'not yet synced'}
         loading={loading}
         hideTest={hideTest}
-        autoRefresh={autoRefresh}
         silentRefresh={!demo}
         onRefresh={() => {
           if (token && !demo) {
@@ -1489,12 +1500,6 @@ export default function App() {
         onToggleHideTest={() => {
           setHideTest((value) => {
             writeFlag(HIDE_TEST_KEY, !value)
-            return !value
-          })
-        }}
-        onToggleAutoRefresh={() => {
-          setAutoRefresh((value) => {
-            writeFlag(AUTO_REFRESH_KEY, !value)
             return !value
           })
         }}

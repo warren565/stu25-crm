@@ -133,11 +133,9 @@ type Props = {
   lastSyncLabel: string
   loading: boolean
   hideTest: boolean
-  autoRefresh: boolean
   silentRefresh?: boolean
   onRefresh: () => void
   onToggleHideTest: () => void
-  onToggleAutoRefresh: () => void
   onDisconnect: () => void
 }
 
@@ -146,11 +144,9 @@ export function Header({
   lastSyncLabel,
   loading,
   hideTest,
-  autoRefresh,
   silentRefresh = false,
   onRefresh,
   onToggleHideTest,
-  onToggleAutoRefresh,
   onDisconnect,
 }: Props) {
   return (
@@ -191,25 +187,14 @@ export function Header({
           {silentRefresh ? (
             <span
               data-testid="silent-refresh-indicator"
-              title="Live data silently refreshes every 15 seconds while this tab is visible (paused while you edit a field)"
-              aria-label="Auto-refresh every 15 seconds is active"
+              title="Live data silently refreshes every 10 seconds while this tab is visible (paused while you edit a field)"
+              aria-label="Auto-refresh every 10 seconds is active"
               className="inline-flex min-h-11 items-center gap-1 px-1 text-[11px] font-semibold text-emerald-300/80"
             >
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" aria-hidden="true" />
-              15s
+              10s
             </span>
           ) : null}
-          <button
-            type="button"
-            onClick={onToggleAutoRefresh}
-            className={`min-h-11 rounded-xl border px-3 text-sm font-semibold ${
-              autoRefresh
-                ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
-                : 'border-zinc-700 text-zinc-200'
-            }`}
-          >
-            Auto-refresh (3m) {autoRefresh ? 'On' : 'Off'}
-          </button>
           <button
             type="button"
             onClick={onToggleHideTest}

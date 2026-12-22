@@ -362,6 +362,23 @@ const PAGE_SIZE = 25
 
 type CallFilter = 'prospects' | 'interested' | 'all' | CallOutcome
 
+/** Top-level Campaigns outcome filter across all campaigns. Non Answered = Voicemail + Not Answered. */
+export type OutcomeScope = 'all' | 'answered' | 'non_answered'
+
+function inOutcomeScope(outcome: CallOutcome, scope: OutcomeScope): boolean {
+  if (scope === 'all') return true
+  if (scope === 'answered') return outcome === 'answered'
+  return outcome !== 'answered'
+}
+
+function scopeLabel(scope: OutcomeScope): string {
+  return scope === 'answered' ? 'Answered' : scope === 'non_answered' ? 'Non Answered' : ''
+}
+
+function campaignScopeCount(c: CampaignView, scope: OutcomeScope): number {
+  return c.calls.filter((row) => inOutcomeScope(classifyCallOutcome(row), scope)).length
+}
+
 type TaggedCall = { row: BaserowRow; bucket: CallBucket; manual: boolean; outcome: CallOutcome }
 
 function BucketPill({ bucket, manual }: { bucket: CallBucket; manual: boolean }) {
@@ -540,6 +557,7 @@ function CampaignCard({
   isBadLeadCall,
   onMarkBadLeadCall,
   onRestoreBadLeadCall,
+  outcomeScope = 'all',
 }: {
   campaign: CampaignView
   open: boolean
@@ -555,6 +573,8 @@ function CampaignCard({
   isBadLeadCall?: (row: BaserowRow) => boolean
   onMarkBadLeadCall?: (row: BaserowRow) => void
   onRestoreBadLeadCall?: (row: BaserowRow) => void
+  /** Top-level outcome filter: narrows this campaign's call list to Answered or Non Answered calls. */
+  outcomeScope?: OutcomeScope
 }) {
   // Open on All so every call in the campaign (and its recording) is visible right away.
   const [filter, setFilter] = useState<CallFilter>('all')
@@ -590,19 +610,21 @@ function CampaignCard({
     return { prospects, interested, answered, voicemail, not_answered, all: tagged.length }
   }, [tagged])
 
+  const scopeCount = tagged.filter((c) => inOutcomeScope(c.outcome, outcomeScope)).length
   const q = query.trim().toLowerCase()
   const qDigits = q.replace(/\D/g, '')
   const filtered = useMemo(() => {
     return tagged.filter((c) => {
       if (filter === 'prospects' && c.bucket !== 'prospect') return false
       if (filter === 'interested' && c.bucket !== 'interested') return false
+      if (!inOutcomeScope(c.outcome, outcomeScope)) return false
       if ((filter === 'answered' || filter === 'voicemail' || filter === 'not_answered') && c.outcome !== filter) return false
       if (!q) return true
       const text = searchText(c.row, contacts)
       if (text.includes(q)) return true
       return qDigits.length >= 3 && text.replace(/\D/g, '').includes(qDigits)
     })
-  }, [tagged, filter, q, qDigits, contacts])
+  }, [tagged, filter, q, qDigits, contacts, outcomeScope])
 
   function pickFilter(next: CallFilter) {
     setFilter(next)
@@ -684,6 +706,20 @@ function CampaignCard({
             {counts.not_answered} Not Answered
             {counts.prospects + counts.interested > 0 ? ' · ' + counts.prospects + ' prospects · ' + counts.interested + ' interested' : ''}
           </p>
+          {outcomeScope !== 'all' ? (
+            <span
+              className={
+                'mt-2 inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ' +
+                (outcomeScope === 'answered'
+                  ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                  : 'border-amber-400/60 bg-amber-400/15 text-amber-200')
+              }
+              data-testid="campaign-scope-badge"
+              data-scope={outcomeScope}
+            >
+              {scopeCount} {scopeLabel(outcomeScope)} call{scopeCount === 1 ? '' : 's'}
+            </span>
+          ) : null}
       </button>
 
       {open ? (
@@ -721,10 +757,11 @@ function CampaignCard({
         type="button"
         onClick={onToggle}
         aria-expanded={open}
+        data-testid="campaign-expand-toggle"
         className="mt-3 flex min-h-11 w-full items-center justify-between rounded-xl border border-zinc-700 bg-zinc-900 px-3 text-sm font-semibold text-zinc-200"
       >
         <span>
-          {open ? 'Hide' : 'Show'} calls · {counts.answered} answered · {counts.voicemail} voicemail · {counts.not_answered} not answered
+          {open ? 'Minimize' : 'Maximize'} · {open ? 'hide' : 'show'} calls · {counts.answered} answered · {counts.voicemail} voicemail · {counts.not_answered} not answered
           {campaign.testCalls > 0 ? ' (' + campaign.testCalls + ' test)' : ''}
         </span>
         <span aria-hidden="true">{open ? '\u25b2' : '\u25bc'}</span>
@@ -754,8 +791,17 @@ function CampaignCard({
           )
         ) : (
           <div className="mt-3 space-y-2">
+            {outcomeScope !== 'all' ? (
+              <p className="text-xs text-zinc-400" data-testid="campaign-scope-note">
+                Filtered by <span className="font-semibold text-zinc-200">{scopeLabel(outcomeScope)}</span> across all campaigns · showing{' '}
+                {scopeCount} of {counts.all} call{counts.all === 1 ? '' : 's'}
+                {outcomeScope === 'non_answered'
+                  ? ' (' + counts.voicemail + ' Voicemail · ' + counts.not_answered + ' Not Answered — each call keeps its own badge)'
+                  : ''}
+              </p>
+            ) : null}
             <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4" role="group" aria-label="Filter campaign calls by outcome" data-testid="campaign-outcome-filters">
-              {pill('all', 'All', counts.all, 'border-sky-400/60 bg-sky-500/20 text-sky-200', 'whitespace-normal px-1 text-xs leading-tight sm:text-sm')}
+              {pill('all', outcomeScope === 'all' ? 'All' : 'All ' + scopeLabel(outcomeScope), scopeCount, 'border-sky-400/60 bg-sky-500/20 text-sky-200', 'whitespace-normal px-1 text-xs leading-tight sm:text-sm')}
               {pill('answered', 'Answered', counts.answered, 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200', 'whitespace-normal px-1 text-xs leading-tight sm:text-sm')}
               {pill('voicemail', 'Voicemail', counts.voicemail, 'border-amber-400/60 bg-amber-400/15 text-amber-200', 'whitespace-normal px-1 text-xs leading-tight sm:text-sm')}
               {pill('not_answered', 'Not Answered', counts.not_answered, 'border-slate-400/60 bg-slate-500/25 text-slate-200', 'whitespace-normal px-1 text-xs leading-tight sm:text-sm')}
@@ -792,7 +838,7 @@ function CampaignCard({
                     </button>
                   ) : null}
                 </p>
-              ) : filter !== 'all' ? (
+              ) : filter !== 'all' || outcomeScope !== 'all' ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950/60 px-3 py-2">
                   <p className="text-sm text-zinc-400">
                     {filter === 'prospects'
@@ -801,7 +847,9 @@ function CampaignCard({
                         : 'No prospects or interested calls yet'
                       : filter === 'interested'
                         ? 'No interested calls yet'
-                        : 'No ' + filterLabel + ' calls in this campaign'}
+                        : filter === 'all'
+                          ? 'No ' + scopeLabel(outcomeScope) + ' calls in this campaign'
+                          : 'No ' + filterLabel + ' calls in this campaign'}
                   </p>
                   <div className="flex gap-2">
                     {filter === 'prospects' && counts.interested > 0 ? (
@@ -818,7 +866,7 @@ function CampaignCard({
                       onClick={() => pickFilter('all')}
                       className="min-h-10 rounded-xl border border-sky-400/50 bg-sky-500/15 px-3 text-sm font-semibold text-sky-200"
                     >
-                      View all {counts.all} calls
+                      {outcomeScope === 'all' ? 'View all ' + counts.all + ' calls' : 'View ' + scopeCount + ' ' + scopeLabel(outcomeScope) + ' calls'}
                     </button>
                   </div>
                 </div>
@@ -860,6 +908,31 @@ function CampaignCard({
   )
 }
 
+const toolbarSelect =
+  'h-8 min-w-0 cursor-pointer rounded-md bg-transparent pr-1 text-xs font-semibold text-zinc-100 outline-none [color-scheme:dark]'
+
+function toolbarField(active: boolean): string {
+  return (
+    'flex h-9 items-center gap-1.5 rounded-lg border px-2 ' +
+    (active ? 'border-emerald-400/60 bg-emerald-500/10' : 'border-zinc-700 bg-zinc-950/70')
+  )
+}
+
+const CAMPAIGNS_PER_PAGE = 10
+
+/** Page numbers to show: all when <= 7 pages, otherwise 1 … window around current … last. */
+function pageNumbers(current: number, total: number): (number | 'gap')[] {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1)
+  const out: (number | 'gap')[] = [1]
+  const start = Math.max(2, current - 1)
+  const end = Math.min(total - 1, current + 1)
+  if (start > 2) out.push('gap')
+  for (let i = start; i <= end; i += 1) out.push(i)
+  if (end < total - 1) out.push('gap')
+  out.push(total)
+  return out
+}
+
 export function CampaignsView({
   recordings,
   bookings,
@@ -884,6 +957,11 @@ export function CampaignsView({
   const [dateMode, setDateMode] = useState<'72h' | 'all' | 'date'>('72h')
   const [pickedDate, setPickedDate] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'Pending' | 'Finalizing' | 'Completed'>('all')
+  // Outcome filter across all campaigns: All (default) / Answered / Non Answered (Voicemail + Not Answered).
+  const [outcomeScope, setOutcomeScope] = useState<OutcomeScope>('all')
+  // Pagination: 10 campaigns per page.
+  const [page, setPage] = useState(1)
+  const filtersActive = agentFilter !== 'all' || statusFilter !== 'all' || outcomeScope !== 'all' || dateMode !== '72h'
 
   useEffect(() => {
     function onStorage(e: StorageEvent) {
@@ -917,17 +995,55 @@ export function CampaignsView({
 
   const byAgent = campaigns.filter((c) => agentFilter === 'all' || c.agent === agentFilter)
   const inDate = byAgent.filter((c) => campaignMatchesDateFilter(c, dateMode, pickedDate))
-  const shown = inDate.filter((c) => {
+  const inScope = inDate.filter((c) => {
     if (statusFilter === 'all') return true
     if (statusFilter === 'Pending') return c.status === 'Pending' || c.status === 'Active'
     return c.status === statusFilter
   })
+  // Outcome pill counts: calls across every campaign in the current agent / date / status scope.
+  const outcomeCounts = (() => {
+    let all = 0
+    let answered = 0
+    for (const c of inScope) {
+      for (const row of c.calls) {
+        all += 1
+        if (classifyCallOutcome(row) === 'answered') answered += 1
+      }
+    }
+    return { all, answered, non_answered: all - answered }
+  })()
+  const shown = outcomeScope === 'all' ? inScope : inScope.filter((c) => campaignScopeCount(c, outcomeScope) > 0)
+  const shownScopeCalls = shown.reduce((sum, c) => sum + campaignScopeCount(c, outcomeScope), 0)
+  // When the outcome filter finds nothing in the current date window, see if older campaigns have matching calls.
+  const matchesOutsideDate =
+    outcomeScope === 'all' || dateMode === 'all'
+      ? 0
+      : byAgent
+          .filter((c) => {
+            if (statusFilter === 'all') return true
+            if (statusFilter === 'Pending') return c.status === 'Pending' || c.status === 'Active'
+            return c.status === statusFilter
+          })
+          .reduce((sum, c) => sum + campaignScopeCount(c, outcomeScope), 0)
   const statusCount = (s: 'Pending' | 'Finalizing' | 'Completed') =>
     inDate.filter((c) => (s === 'Pending' ? c.status === 'Pending' || c.status === 'Active' : c.status === s)).length
-  // Older campaigns stay collapsed by default; only the newest campaign with calls opens.
-  // A Pending campaign (in progress) opens by default so its live calls are visible; otherwise the newest with calls.
-  const latestId =
-    campaigns.find((c) => c.status === 'Pending' || c.status === 'Active' || c.status === 'Finalizing')?.id ?? campaigns.find((c) => c.callsMade > 0)?.id
+  // Every campaign starts collapsed (minimized); the user expands the ones they want to view.
+  // openIds lives in this component's state, so silent background refreshes never collapse a campaign
+  // the user expanded.
+
+  const totalPages = Math.max(1, Math.ceil(shown.length / CAMPAIGNS_PER_PAGE))
+  const currentPage = Math.min(Math.max(1, page), totalPages)
+  const pageStart = (currentPage - 1) * CAMPAIGNS_PER_PAGE
+  const pageItems = shown.slice(pageStart, pageStart + CAMPAIGNS_PER_PAGE)
+
+  // Back to page 1 whenever a filter changes.
+  useEffect(() => {
+    setPage(1)
+  }, [dateMode, pickedDate, statusFilter, outcomeScope, agentFilter])
+  // Clamp if the list shrinks (e.g. after a background refresh).
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages)
+  }, [page, totalPages])
 
   const kpis = {
     total: campaigns.length,
@@ -1002,61 +1118,87 @@ export function CampaignsView({
         <Kpi label="Leads / Bookings Generated" value={kpis.leadsBookings} />
         <Kpi label="Playable Outbound Recordings" value={kpis.playable} />
       </div>
-      {hiddenTest > 0 ? (
-        <p className="text-xs text-zinc-500">{hiddenTest} outbound test call{hiddenTest === 1 ? '' : 's'} hidden (Hide Test Rows is on).</p>
-      ) : null}
-
-      <div className="flex flex-wrap gap-2">
-        {(['all', ...AGENTS] as const).map((a) => (
-          <button
-            key={a}
-            type="button"
-            onClick={() => setAgentFilter(a)}
-            className={
-              'min-h-10 rounded-full border px-4 text-sm font-semibold ' +
-              (agentFilter === a ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200' : 'border-zinc-700 bg-zinc-900 text-zinc-300')
-            }
+      <div
+        className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-2"
+        role="group"
+        aria-label="Campaign filters"
+        data-testid="campaign-filter-toolbar"
+      >
+        <label className={toolbarField(agentFilter !== 'all')}>
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Agent</span>
+          <select
+            value={agentFilter}
+            onChange={(e) => setAgentFilter(e.target.value as 'all' | CampaignAgent)}
+            aria-label="Filter campaigns by agent"
+            data-testid="campaign-agent-select"
+            className={toolbarSelect}
           >
-            {a === 'all' ? 'All agents' : a}
-          </button>
-        ))}
-      </div>
+            <option value="all">All agents</option>
+            {AGENTS.map((a) => (
+              <option key={a} value={a}>
+                {a}
+              </option>
+            ))}
+          </select>
+        </label>
 
-      <div className="flex flex-wrap items-center gap-2" data-testid="campaign-date-filter">
-        <button
-          type="button"
-          onClick={() => {
-            setDateMode('72h')
-            setPickedDate('')
-          }}
-          aria-pressed={dateMode === '72h'}
-          className={
-            'min-h-10 rounded-full border px-4 text-sm font-semibold ' +
-            (dateMode === '72h' ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200' : 'border-zinc-700 bg-zinc-900 text-zinc-300')
-          }
-        >
-          Last 72h
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setDateMode('all')
-            setPickedDate('')
-          }}
-          aria-pressed={dateMode === 'all'}
-          className={
-            'min-h-10 rounded-full border px-4 text-sm font-semibold ' +
-            (dateMode === 'all' ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200' : 'border-zinc-700 bg-zinc-900 text-zinc-300')
-          }
-        >
-          All dates
-        </button>
-        <label className="flex min-h-10 items-center gap-2 rounded-full border border-zinc-700 bg-zinc-900 px-3 text-sm text-zinc-300">
-          <span className="text-xs font-semibold uppercase tracking-wide text-zinc-400">Date</span>
+        <label className={toolbarField(statusFilter !== 'all')}>
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Status</span>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as 'all' | 'Pending' | 'Finalizing' | 'Completed')}
+            aria-label="Filter campaigns by status"
+            data-testid="campaign-status-select"
+            className={toolbarSelect}
+          >
+            <option value="all">All statuses ({inDate.length})</option>
+            <option value="Pending">Pending ({statusCount('Pending')})</option>
+            <option value="Finalizing">Finalizing ({statusCount('Finalizing')})</option>
+            <option value="Completed">Completed ({statusCount('Completed')})</option>
+          </select>
+        </label>
+
+        <label className={toolbarField(outcomeScope !== 'all')} data-testid="campaign-outcome-scope-filters">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Calls</span>
+          <select
+            value={outcomeScope}
+            onChange={(e) => setOutcomeScope(e.target.value as OutcomeScope)}
+            aria-label="Filter calls across all campaigns by outcome"
+            data-testid="campaign-outcome-scope-select"
+            className={toolbarSelect}
+          >
+            <option value="all">All calls ({outcomeCounts.all})</option>
+            <option value="answered">Answered ({outcomeCounts.answered})</option>
+            <option value="non_answered">Non Answered ({outcomeCounts.non_answered})</option>
+          </select>
+        </label>
+
+        <label className={toolbarField(dateMode !== '72h')} data-testid="campaign-date-filter">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Date</span>
+          <select
+            value={dateMode}
+            onChange={(e) => {
+              const v = e.target.value as '72h' | 'all' | 'date'
+              if (v === 'date') {
+                if (pickedDate) setDateMode('date')
+                return
+              }
+              setDateMode(v)
+              setPickedDate('')
+            }}
+            aria-label="Filter campaigns by date range"
+            data-testid="campaign-date-select"
+            className={toolbarSelect}
+          >
+            <option value="72h">Last 72h</option>
+            <option value="all">All dates</option>
+            {dateMode === 'date' && pickedDate ? <option value="date">{formatCampaignDate(pickedDate)}</option> : null}
+          </select>
           <input
             type="date"
             value={pickedDate}
             aria-label="Show campaigns on a specific date"
+            title="Pick a specific date"
             data-testid="campaign-date-picker"
             onChange={(e) => {
               const v = e.target.value
@@ -1064,55 +1206,44 @@ export function CampaignsView({
               setDateMode(v ? 'date' : '72h')
             }}
             className={
-              'min-h-8 rounded-lg border bg-zinc-950 px-2 text-sm text-zinc-100 outline-none [color-scheme:dark] ' +
+              'h-8 w-[8.6rem] rounded-md border bg-zinc-950 px-1.5 text-xs text-zinc-100 outline-none [color-scheme:dark] ' +
               (dateMode === 'date' ? 'border-emerald-400/60' : 'border-zinc-700')
             }
           />
         </label>
-        {dateMode === 'date' && pickedDate ? (
+
+        {filtersActive ? (
           <button
             type="button"
             onClick={() => {
-              setPickedDate('')
+              setAgentFilter('all')
+              setStatusFilter('all')
+              setOutcomeScope('all')
               setDateMode('72h')
+              setPickedDate('')
             }}
-            className="min-h-10 rounded-full border border-zinc-600 px-3 text-sm font-semibold text-zinc-200"
+            data-testid="campaign-filters-reset"
+            className="ml-auto min-h-8 rounded-lg border border-zinc-700 px-2.5 text-xs font-semibold text-zinc-300 hover:border-zinc-500"
           >
-            Clear date
+            Reset
           </button>
         ) : null}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter campaigns by status" data-testid="campaign-status-filters">
-        {(['all', 'Pending', 'Finalizing', 'Completed'] as const).map((st) => (
-          <button
-            key={st}
-            type="button"
-            onClick={() => setStatusFilter(st)}
-            aria-pressed={statusFilter === st}
-            className={
-              'min-h-9 rounded-full border px-3 text-xs font-semibold ' +
-              (statusFilter === st
-                ? st === 'Pending'
-                  ? 'border-amber-300/70 bg-amber-400/25 text-amber-100'
-                  : st === 'Finalizing'
-                    ? 'border-indigo-300/70 bg-indigo-500/25 text-indigo-100'
-                    : 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
-                : 'border-zinc-700 bg-zinc-900 text-zinc-300')
-            }
-          >
-            {st === 'all' ? 'All statuses (' + inDate.length + ')' : st + ' (' + statusCount(st) + ')'}
-          </button>
-        ))}
-      </div>
-
-      <p className="text-xs text-zinc-500" data-testid="campaign-date-filter-summary">
-        {shown.length} campaign{shown.length === 1 ? '' : 's'}{' '}
+      <p className="-mt-2 text-xs text-zinc-500" data-testid="campaign-date-filter-summary">
+        {shown.length} campaign{shown.length === 1 ? '' : 's'} ·{' '}
         {dateMode === '72h'
-          ? 'from the last 72 hours (Pending and Finalizing campaigns always shown)'
+          ? 'Last 72h'
           : dateMode === 'date' && pickedDate
-            ? 'on ' + formatCampaignDate(pickedDate)
-            : 'across all dates'}
+            ? formatCampaignDate(pickedDate)
+            : 'All dates'}
+        {statusFilter !== 'all' ? ' · ' + statusFilter : ''}
+        {agentFilter !== 'all' ? ' · ' + agentFilter : ''}
+        {outcomeScope !== 'all'
+          ? ' · ' + shownScopeCalls + ' ' + scopeLabel(outcomeScope) + ' call' + (shownScopeCalls === 1 ? '' : 's') +
+            (outcomeScope === 'non_answered' ? ' (Voicemail + Not Answered)' : '')
+          : ''}
+        {hiddenTest > 0 ? ' · ' + hiddenTest + ' test hidden' : ''}
       </p>
 
       {shown.length === 0 ? (
@@ -1121,6 +1252,43 @@ export function CampaignsView({
             title="No campaigns yet"
             detail="Tap + New Campaign to plan one. Outbound recordings are grouped here automatically by agent and date."
           />
+        ) : outcomeScope !== 'all' && inScope.length > 0 ? (
+          <div
+            className="rounded-2xl border border-dashed border-zinc-700 bg-zinc-900/60 px-4 py-10 text-center"
+            data-testid="campaign-outcome-scope-empty"
+          >
+            <p className="text-base font-semibold text-zinc-100">
+              No {scopeLabel(outcomeScope)} calls
+              {dateMode === '72h' ? ' in the last 72 hours' : dateMode === 'date' && pickedDate ? ' on ' + formatCampaignDate(pickedDate) : ''}
+            </p>
+            <p className="mt-1 text-sm text-zinc-400">
+              {matchesOutsideDate > 0
+                ? matchesOutsideDate + ' ' + scopeLabel(outcomeScope) + ' call' + (matchesOutsideDate === 1 ? '' : 's') + ' in campaigns outside this date range.'
+                : 'None of the campaigns in this view have ' + scopeLabel(outcomeScope) + ' calls.'}
+            </p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              {dateMode !== 'all' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDateMode('all')
+                    setPickedDate('')
+                  }}
+                  data-testid="campaign-outcome-scope-show-all-dates"
+                  className="min-h-10 rounded-full border border-emerald-400/60 bg-emerald-500/20 px-4 text-sm font-semibold text-emerald-200"
+                >
+                  Show all dates{matchesOutsideDate > 0 ? ' (' + matchesOutsideDate + ')' : ''}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setOutcomeScope('all')}
+                className="min-h-10 rounded-full border border-sky-400/50 bg-sky-500/15 px-4 text-sm font-semibold text-sky-200"
+              >
+                Show all calls
+              </button>
+            </div>
+          </div>
         ) : (
           <EmptyState
             title={
@@ -1130,17 +1298,18 @@ export function CampaignsView({
                   ? 'No campaigns in the last 72 hours'
                   : 'No campaigns match these filters'
             }
-            detail="Tap All dates to see every campaign, or pick another date with the calendar."
+            detail="Choose All dates in the Date filter to see every campaign, or pick another date with the calendar."
           />
         )
       ) : (
         <div className="space-y-3">
-          {shown.map((c) => (
+          {pageItems.map((c) => (
             <CampaignCard
-              key={c.id}
+              key={c.id + ':' + outcomeScope}
+              outcomeScope={outcomeScope}
               campaign={c}
-              open={openIds[c.id] ?? c.id === latestId}
-              onToggle={() => setOpenIds((prev) => ({ ...prev, [c.id]: !(prev[c.id] ?? c.id === latestId) }))}
+              open={openIds[c.id] ?? false}
+              onToggle={() => setOpenIds((prev) => ({ ...prev, [c.id]: !(prev[c.id] ?? false) }))}
               onEdit={() => setEditing(c)}
               contacts={contacts}
               bookingPhones={bookingPhones}
@@ -1155,6 +1324,62 @@ export function CampaignsView({
           ))}
         </div>
       )}
+
+      {shown.length > CAMPAIGNS_PER_PAGE ? (
+        <nav
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/60 px-3 py-2"
+          aria-label="Campaign pages"
+          data-testid="campaign-pagination"
+        >
+          <p className="text-xs text-zinc-400" data-testid="campaign-pagination-summary">
+            Showing {pageStart + 1}–{Math.min(pageStart + CAMPAIGNS_PER_PAGE, shown.length)} of {shown.length} campaigns
+          </p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPage(Math.max(1, currentPage - 1))}
+              disabled={currentPage <= 1}
+              data-testid="campaign-page-prev"
+              className="min-h-10 rounded-lg border border-zinc-700 bg-zinc-900 px-3 text-sm font-semibold text-zinc-200 disabled:opacity-40"
+            >
+              Prev
+            </button>
+            {pageNumbers(currentPage, totalPages).map((n, i) =>
+              n === 'gap' ? (
+                <span key={'gap' + i} className="px-1 text-sm text-zinc-500" aria-hidden="true">
+                  …
+                </span>
+              ) : (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setPage(n)}
+                  aria-current={n === currentPage ? 'page' : undefined}
+                  aria-label={'Page ' + n}
+                  data-testid={'campaign-page-' + n}
+                  className={
+                    'min-h-10 min-w-10 rounded-lg border px-2 text-sm font-semibold ' +
+                    (n === currentPage
+                      ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                      : 'border-zinc-700 bg-zinc-900 text-zinc-300')
+                  }
+                >
+                  {n}
+                </button>
+              ),
+            )}
+            <button
+              type="button"
+              onClick={() => setPage(Math.min(totalPages, currentPage + 1))}
+              disabled={currentPage >= totalPages}
+              data-testid="campaign-page-next"
+              className="min-h-10 rounded-lg border border-zinc-700 bg-zinc-900 px-3 text-sm font-semibold text-zinc-200 disabled:opacity-40"
+            >
+              Next
+            </button>
+          </div>
+        </nav>
+      ) : null}
 
       {creating ? (
         <CampaignForm title="New Campaign" initial={emptyForm()} showCounts={false} onCancel={() => setCreating(false)} onSave={createCampaign} />

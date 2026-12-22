@@ -44,6 +44,24 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+/**
+ * Polite backoff for background polling: when Baserow answers 429 (rate limited), silent refreshes
+ * pause, starting at 20s and doubling on repeated 429s (max 2 min). Any successful response resets it.
+ */
+let rateLimitUntil = 0
+let rateLimitStrikes = 0
+
+export function baserowRateLimitedUntil(): number {
+  return rateLimitUntil
+}
+
+function noteRateLimit(retryAfterSec: number): void {
+  rateLimitStrikes = Math.min(rateLimitStrikes + 1, 4)
+  const backoff = Math.min(20_000 * 2 ** (rateLimitStrikes - 1), 120_000)
+  const retry = Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? retryAfterSec * 1000 : 0
+  rateLimitUntil = Math.max(rateLimitUntil, Date.now() + Math.max(backoff, retry))
+}
+
 async function fetchPage(url: string, token: string, tableId: number): Promise<BaserowPage> {
   let lastError = ''
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
@@ -65,6 +83,7 @@ async function fetchPage(url: string, token: string, tableId: number): Promise<B
     if (response.status === 401 || response.status === 403) {
       throw new Error('Baserow rejected this token. Disconnect and paste a valid database token.')
     }
+    if (response.status === 429) noteRateLimit(Number(response.headers.get('Retry-After')))
     if (response.status === 429 || response.status >= 500) {
       lastError =
         response.status === 429
@@ -84,6 +103,8 @@ async function fetchPage(url: string, token: string, tableId: number): Promise<B
     if (!response.ok) {
       throw new Error('Baserow request failed (' + response.status + ') for table ' + tableId + '.')
     }
+    rateLimitStrikes = 0
+    rateLimitUntil = 0
     return (await response.json()) as BaserowPage
   }
   throw new Error(lastError || 'Baserow request failed for table ' + tableId + '.')

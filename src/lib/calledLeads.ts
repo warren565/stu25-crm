@@ -214,6 +214,49 @@ function manualOutcomeFromWarStatus(row: BaserowRow): ManualOutcome | '' {
   return ''
 }
 
+/** Lead ids whose manual outcome PATCH to Baserow is still in flight (optimistic local choice wins meanwhile). */
+const pendingOutcomeWrites = new Set<number>()
+
+export function setLeadOutcomePending(id: number, pending: boolean): void {
+  if (pending) pendingOutcomeWrites.add(id)
+  else pendingOutcomeWrites.delete(id)
+}
+
+/** Plain explicit outcome written directly on War_Status (e.g. "Answered" by a bot or by hand). '' if none. */
+function explicitWarStatusOutcome(row: BaserowRow): ManualOutcome | '' {
+  const v = leadWarStatus(row)
+  if (!v || BAD_LEAD.test(v) || /\(manual/i.test(v)) return ''
+  if (MANUAL_NOT_CALLED.test(v)) return 'queue'
+  const s = statusOutcome(v)
+  return s === 'answered' || s === 'voicemail' || s === 'not_answered' ? s : ''
+}
+
+/**
+ * Drop this browser's local manual choices for leads whose Baserow War_Status is explicit,
+ * so stale localStorage entries don't linger. Returns the same object when nothing changed.
+ */
+export function reconcileCalledLeadsWithBaserow(state: CalledLeadState, leads: BaserowRow[]): CalledLeadState {
+  if (!leads.length) return state
+  const drop = new Set<number>()
+  for (const row of leads) {
+    if (pendingOutcomeWrites.has(row.id)) continue
+    if (manualOutcomeFromWarStatus(row) || explicitWarStatusOutcome(row)) drop.add(row.id)
+  }
+  if (!drop.size) return state
+  const manual = { ...(state.manual ?? {}) }
+  let changed = false
+  for (const id of drop) {
+    if (String(id) in manual) {
+      delete manual[String(id)]
+      changed = true
+    }
+  }
+  const called = state.called.filter((id) => !drop.has(id))
+  const uncalled = state.uncalled.filter((id) => !drop.has(id))
+  if (called.length !== state.called.length || uncalled.length !== state.uncalled.length) changed = true
+  return changed ? { ...state, manual, called, uncalled } : state
+}
+
 /** Explicit outcome written on the lead's status columns, and whether any column says it was dialed. */
 function leadStatusOutcome(row: BaserowRow): { outcome: CallOutcome | ''; dialed: boolean } {
   let dialed = false
@@ -251,10 +294,16 @@ export function leadOutcomeInfo(row: BaserowRow, index: CalledPhoneIndex, state:
   const hit = phone ? index.get(phone) : undefined
   const id = String(row.id)
 
-  // 1. Manual choices.
+  // 1. Manual choices. Baserow War_Status is the single source of truth across computers:
+  //    an explicit War_Status (Answered / Voicemail / Not Answered, "... (manual ...)", "Not Called ...")
+  //    wins over this browser's localStorage (state.manual / state.called / state.uncalled), so a stale
+  //    "Not Called" clicked earlier on one PC can never hide a newer Baserow outcome.
+  //    The local choice is only an optimistic fallback: while its PATCH is in flight, or when
+  //    War_Status is empty / unparsed.
   const localManual: ManualOutcome | '' =
     state.manual?.[id] ?? (state.called.includes(row.id) ? 'answered' : state.uncalled.includes(row.id) ? 'queue' : '')
-  const manual = localManual || manualOutcomeFromWarStatus(row)
+  const baserowManual = manualOutcomeFromWarStatus(row) || explicitWarStatusOutcome(row)
+  const manual = pendingOutcomeWrites.has(row.id) && localManual ? localManual : baserowManual || localManual
   if (manual === 'queue') return info('never', 'manual', 'Returned to queue')
   if (manual) return info(manual, 'manual', OUTCOME_LABEL[manual], hit)
 

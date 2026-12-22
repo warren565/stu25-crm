@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { SEED_CAMPAIGNS, normalizeCampaign, type Campaign } from './campaigns'
 
 /** How often the CRM silently re-polls Baserow + campaigns.json while the tab is visible. */
-export const LIVE_POLL_MS = 15_000
+export const LIVE_POLL_MS = 10_000
 
 export const LIVE_CAMPAIGNS_EVENT = 'stu25-live-campaigns'
 
