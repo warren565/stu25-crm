@@ -27,6 +27,12 @@ import {
 import type { TextTarget } from '../lib/textCompose'
 import { isMediaPlaceholder, mediaPreview, type TextMedia } from '../lib/textMedia'
 import { EditableName } from '../components/EditableName'
+import {
+  STARRED_TEXTS_EVENT,
+  STARRED_TEXTS_KEY,
+  readStarredTexts,
+  writeStarredTexts,
+} from '../lib/starredTexts'
 import { TestBadge } from '../components/ui'
 import {
   contactBusinessCleared,
@@ -114,6 +120,47 @@ function BubbleMedia({ media, onOpen }: { media: TextMedia[]; onOpen: (m: TextMe
         ),
       )}
     </div>
+  )
+}
+
+type TextsFilter = 'all' | 'unread' | 'favorites'
+
+/** Star favorite toggle for a text thread (gold filled ★ when favorited). */
+function StarButton({
+  starred,
+  label,
+  onToggle,
+  showText = false,
+}: {
+  starred: boolean
+  label: string
+  onToggle: () => void
+  showText?: boolean
+}) {
+  return (
+    <button
+      type="button"
+      data-testid="text-star"
+      aria-pressed={starred}
+      aria-label={(starred ? 'Remove ' : 'Add ') + label + (starred ? ' from favorites' : ' to favorites')}
+      title={starred ? 'Remove from favorites' : 'Add to favorites'}
+      onClick={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        onToggle()
+      }}
+      className={
+        'inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border px-2 transition-colors active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ' +
+        (starred
+          ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
+          : 'border-zinc-700 bg-zinc-900 text-zinc-400 hover:border-amber-400/40 hover:text-amber-200')
+      }
+    >
+      <span aria-hidden="true" className={'text-[22px] leading-none ' + (starred ? 'text-amber-400' : '')}>
+        {starred ? '★' : '☆'}
+      </span>
+      {showText ? <span className="hidden text-xs font-semibold sm:inline">{starred ? 'Starred' : 'Star'}</span> : null}
+    </button>
   )
 }
 
@@ -521,6 +568,8 @@ export function TextsView({
   const [draftThread, setDraftThread] = useState<DraftThread | null>(null)
   const [newOpen, setNewOpen] = useState(false)
   const [notice, setNotice] = useState('')
+  const [filter, setFilter] = useState<TextsFilter>('all')
+  const [starred, setStarred] = useState<Set<string>>(readStarredTexts)
   const [lightbox, setLightbox] = useState<TextMedia | null>(null)
   const closeLightbox = useCallback(() => setLightbox(null), [])
   const localId = useRef(-1)
@@ -607,6 +656,32 @@ export function TextsView({
   const unreadTotal = useMemo(() => countUnreadTexts(allItems, state), [allItems, state])
   const unreadThreads = useMemo(() => threads.filter((t) => t.unread > 0).length, [threads])
 
+  // Starred favorites: stay in sync across tabs / other views of this page.
+  useEffect(() => {
+    const refresh = (e: Event) => {
+      if (e instanceof StorageEvent && e.key !== null && e.key !== STARRED_TEXTS_KEY) return
+      setStarred(readStarredTexts())
+    }
+    window.addEventListener(STARRED_TEXTS_EVENT, refresh)
+    window.addEventListener('storage', refresh)
+    return () => {
+      window.removeEventListener(STARRED_TEXTS_EVENT, refresh)
+      window.removeEventListener('storage', refresh)
+    }
+  }, [])
+
+  const toggleStar = useCallback((phone: string) => {
+    const key = normalizePhone(phone)
+    // Compute outside the state updater (StrictMode may run updaters twice).
+    const next = new Set(readStarredTexts())
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    writeStarredTexts(next)
+    setStarred(next)
+  }, [])
+  const isStarred = useCallback((phone: string) => starred.has(normalizePhone(phone)), [starred])
+  const starredCount = useMemo(() => threads.filter((t) => starred.has(normalizePhone(t.phone))).length, [threads, starred])
+
   // A Text button elsewhere in the CRM: open that number's thread, or a pre-filled new conversation.
   useEffect(() => {
     if (!openTarget) return
@@ -623,14 +698,20 @@ export function TextsView({
 
   const list = useMemo(() => {
     const q = query.trim().toLowerCase()
-    if (!q) return threads
+    const base =
+      filter === 'favorites'
+        ? threads.filter((t) => starred.has(normalizePhone(t.phone)))
+        : filter === 'unread'
+          ? threads.filter((t) => t.unread > 0)
+          : threads
+    if (!q) return base
     const qd = q.replace(/\D/g, '')
-    return threads.filter((t) => {
+    return base.filter((t) => {
       const hay = [t.contactName, t.businessName, formatPhone(t.phone), ...t.messages.map((m) => m.body)].join(' ').toLowerCase()
       if (hay.includes(q)) return true
       return qd.length >= 3 && t.phone.replace(/\D/g, '').includes(qd)
     })
-  }, [threads, query])
+  }, [threads, query, filter, starred])
 
   // 10 conversations per page; currentPage clamps if the filtered list shrinks.
   const pageCount = Math.max(1, Math.ceil(list.length / PAGE_SIZE))
@@ -841,7 +922,7 @@ export function TextsView({
     const isNew = open.messages.length === 0
     return (
       <section className="space-y-3" data-testid="text-thread">
-        <div className="flex items-start gap-2">
+        <div className="flex flex-wrap items-start gap-2">
           <button
             type="button"
             onClick={closeThread}
@@ -849,7 +930,7 @@ export function TextsView({
           >
             ← Texts
           </button>
-          <div className="min-w-0 flex-1" data-testid="text-thread-header">
+          <div className="min-w-0 flex-1 basis-40" data-testid="text-thread-header">
             {onEditContact ? (
               <>
                 <h2 className="text-lg font-bold text-white" data-testid="thread-contact-name">
@@ -891,8 +972,15 @@ export function TextsView({
               </>
             )}
           </div>
+          <div className="ml-auto flex shrink-0 gap-1.5 sm:gap-2" data-testid="text-thread-actions">
+              <StarButton
+                starred={isStarred(open.phone)}
+                label={title}
+                showText
+                onToggle={() => toggleStar(open.phone)}
+              />
           {!isNew ? (
-            <div className="flex shrink-0 gap-2">
+            <>
               {open.unread > 0 ? (
                 <button
                   type="button"
@@ -911,8 +999,9 @@ export function TextsView({
                   Mark Unread
                 </button>
               )}
-            </div>
+            </>
           ) : null}
+          </div>
         </div>
 
         {!isNew && open.messages.length > 3 ? (
@@ -1011,6 +1100,45 @@ export function TextsView({
         className={searchClass}
       />
 
+      {!loading && !missing && threads.length > 0 ? (
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter text conversations" data-testid="texts-filters">
+          {(
+            [
+              { id: 'all', label: 'All (' + threads.length + ')' },
+              { id: 'unread', label: 'Unread (' + unreadThreads + ')' },
+              { id: 'favorites', label: '★ Favorites (' + starredCount + ')' },
+            ] as { id: TextsFilter; label: string }[]
+          ).map((pill) => {
+            const on = filter === pill.id
+            const fav = pill.id === 'favorites'
+            return (
+              <button
+                key={pill.id}
+                type="button"
+                aria-pressed={on}
+                data-testid={'texts-filter-' + pill.id}
+                onClick={() => {
+                  setFilter(pill.id)
+                  setPage(1)
+                }}
+                className={
+                  'min-h-11 rounded-xl border px-3 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ' +
+                  (on
+                    ? fav
+                      ? 'border-amber-400/70 bg-amber-400/20 text-amber-200'
+                      : 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                    : fav
+                      ? 'border-zinc-800 bg-zinc-900 text-amber-200/80 hover:border-amber-400/40'
+                      : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700')
+                }
+              >
+                {pill.label}
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+
       {notice ? <p className="text-xs text-amber-200">{notice}</p> : null}
       {error ? (
         <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">{error}</div>
@@ -1028,7 +1156,15 @@ export function TextsView({
           </p>
         </div>
       ) : list.length === 0 ? (
-        <p className="py-8 text-center text-sm text-zinc-400">No conversations match your search.</p>
+        <p className="py-8 text-center text-sm text-zinc-400" data-testid="texts-empty-filter">
+          {query.trim()
+            ? 'No conversations match your search.'
+            : filter === 'favorites'
+              ? 'No favorite texts yet. Tap the ☆ star on a conversation to add it here.'
+              : filter === 'unread'
+                ? 'No unread conversations.'
+                : 'No conversations match your search.'}
+        </p>
       ) : (
         <ul className="space-y-2">
           {pageList.map((t) => {
@@ -1040,13 +1176,17 @@ export function TextsView({
                 : (t.last.body || '(no text)').replace(/\s+/g, ' '))
             return (
               <li key={t.phone}>
+                <div
+                  data-testid="text-thread-row"
+                  className={
+                    'flex w-full items-stretch gap-1.5 rounded-2xl border ' +
+                    (t.unread ? 'border-sky-400/50 bg-sky-500/5' : 'border-zinc-800 bg-zinc-900')
+                  }
+                >
                 <button
                   type="button"
                   onClick={() => openThread(t)}
-                  className={
-                    'flex w-full items-start gap-3 rounded-2xl border p-3 text-left ' +
-                    (t.unread ? 'border-sky-400/50 bg-sky-500/5' : 'border-zinc-800 bg-zinc-900')
-                  }
+                  className="flex min-w-0 flex-1 items-start gap-3 rounded-2xl p-3 text-left"
                 >
                   <span className="mt-2 flex w-2.5 shrink-0 justify-center">
                     {t.unread ? <span aria-label={t.unread + ' unread'} className="h-2.5 w-2.5 rounded-full bg-sky-400" /> : null}
@@ -1071,6 +1211,10 @@ export function TextsView({
                     </span>
                   ) : null}
                 </button>
+                <div className="flex shrink-0 items-center pr-2">
+                  <StarButton starred={isStarred(t.phone)} label={title} onToggle={() => toggleStar(t.phone)} />
+                </div>
+                </div>
               </li>
             )
           })}
