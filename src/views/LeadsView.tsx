@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { field, hasInstagram, hasWebsite as rowHasWebsite, leadInstagram, leadWebsite, matchesQuery } from '../lib/fields'
 import { instagramHref, websiteHref } from '../lib/links'
 import type { BaserowRow } from '../types'
@@ -18,7 +18,7 @@ import {
   useWebsiteResearch,
   type ResearchLead,
 } from '../lib/websiteResearch'
-import { IssueBadge, ReviewsCrossRef, WebsiteIssueBox } from '../components/LeadResearch'
+import { IssueBadge, ReviewsCrossRef, WebsiteIssueBox, WebsiteIssueIconButton, WebsiteIssuesModal } from '../components/LeadResearch'
 import {
   buildCalledPhoneIndex,
   buildLeadRecordingsIndex,
@@ -287,6 +287,9 @@ export function LeadsView({
   const [hasIg, setHasIg] = useState(false)
   const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<BaserowRow | null>(null)
+  // Red "!" website-issue popup: the lead whose exact website issues are shown.
+  const [issueLead, setIssueLead] = useState<BaserowRow | null>(null)
+  const closeIssueModal = useCallback(() => setIssueLead(null), [])
   // Outcome category. Default "To Call" = never called + Voicemail + Not Answered (to be re-called).
   const [callFilter, setCallFilter] = useState<CallFilter>(initialCallFilter ?? 'to_call')
 
@@ -581,7 +584,8 @@ export function LeadsView({
               <Card key={row.id}>
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="text-base font-semibold text-white">
+                    <div className="flex items-start gap-2">
+                    <div className="min-w-0 text-base font-semibold text-white">
                       {onEditBusiness ? (
                         <EditableName
                           value={displayBusiness('leads', row, contacts, businessOverrides)}
@@ -593,6 +597,14 @@ export function LeadsView({
                       ) : (
                         leadName(row)
                       )}
+                    </div>
+                    {item?.r ? (
+                      <WebsiteIssueIconButton
+                        name={leadName(row)}
+                        pulse={searching}
+                        onClick={() => setIssueLead(row)}
+                      />
+                    ) : null}
                     </div>
                     <button type="button" onClick={() => setSelected(row)} className="block text-left">
                       <p className="text-sm text-zinc-400">{field(row, 'category', 'Category') || 'Uncategorized'}</p>
@@ -643,7 +655,19 @@ export function LeadsView({
                     </a>
                   ) : null}
                 </div>
-                {item?.r ? <WebsiteIssueBox item={item} prominent={searching} /> : null}
+                {item?.r && searching && (item.i || item.t) ? (
+                  <button
+                    type="button"
+                    data-testid="website-issue-preview"
+                    onClick={() => setIssueLead(row)}
+                    className="mt-3 flex w-full items-center gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-left text-xs text-red-100"
+                    title="Active website issue — tap to view"
+                  >
+                    <span className="shrink-0 font-bold text-red-400" aria-hidden="true">!</span>
+                    <span className="truncate">{item.i || item.t}</span>
+                    <span className="ml-auto shrink-0 text-red-300 underline underline-offset-2">View</span>
+                  </button>
+                ) : null}
                 <ReviewsCrossRef name={leadName(row)} item={item} />
                 <LeadRecordingsList recordings={recordingsByLead.get(row.id) ?? []} />
                 {!researchOnly && (onMarkBadLead || onRestoreBadLead || onSetLeadOutcome) ? (
@@ -701,6 +725,20 @@ export function LeadsView({
           Next
         </button>
       </div>
+
+      {(() => {
+        if (!issueLead) return null
+        const item = researchFor(issueLead)
+        if (!item?.r) return null
+        return (
+          <WebsiteIssuesModal
+            name={leadName(issueLead)}
+            phone={field(issueLead, 'Phone', 'phone', 'phone_e164')}
+            item={item}
+            onClose={closeIssueModal}
+          />
+        )
+      })()}
 
       {selected ? (
         <div className="fixed inset-0 z-40 flex items-end bg-black/70 p-3 md:items-center md:justify-center">
