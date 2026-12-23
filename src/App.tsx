@@ -135,6 +135,7 @@ import { buildCampaigns, readCampaignsState } from './lib/campaigns'
 import { syncContactsWithBaserow } from './lib/contactsRemote'
 import { BookingsView } from './views/BookingsView'
 import { CalendarView } from './views/CalendarView'
+import { createBookingRow, manualBookingDemoRow, type ManualBookingDraft } from './lib/bookings'
 import { CallbacksView } from './views/CallbacksView'
 import { LeadsView } from './views/LeadsView'
 import { Overview } from './views/Overview'
@@ -1491,6 +1492,22 @@ export default function App() {
     return sentOrOverdue + dueSoonCustomers
   }, [invoiceItems, customerItems])
 
+  // Manual calendar event from the Calendar tab (double-click a day or "+ Add Event").
+  async function createManualBooking(draft: ManualBookingDraft): Promise<BaserowRow> {
+    if (demo || !token) {
+      const id = -Date.now()
+      const row = manualBookingDemoRow(draft, id)
+      setData((current) => ({ ...current, bookings: [...current.bookings, row] }))
+      return row
+    }
+    const created = await createBookingRow(token, draft)
+    setData((current) =>
+      current.bookings.some((r) => r.id === created.id) ? current : { ...current, bookings: [...current.bookings, created] },
+    )
+    void loadLive(token, true)
+    return created
+  }
+
   function upsertCustomerLocal(row: BaserowRow) {
     setData((current) => {
       const exists = current.customers.some((r) => r.id === row.id)
@@ -1666,7 +1683,7 @@ export default function App() {
             onOpenCampaigns={() => setTab('campaigns')}
           />
         ) : null}
-        {tab === 'calendar' ? <CalendarView bookings={activeData.bookings} hideTest={hideTest} contacts={contacts} /> : null}
+        {tab === 'calendar' ? <CalendarView bookings={activeData.bookings} hideTest={hideTest} contacts={contacts} onCreateBooking={createManualBooking} /> : null}
         {tab === 'bookings' ? <BookingsView
             bookings={data.bookings}
             hideTest={hideTest}
