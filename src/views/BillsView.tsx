@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   geminiSnapshotVerifiedAt,
   BILLS_SNAPSHOT,
+  type BillsSnapshot,
   CATEGORY_LABELS,
   dateInputValue,
+  fetchLatestBills,
   formatBillDate,
   formatMoney,
   hasLocalChanges,
@@ -71,7 +73,7 @@ function geminiTone(remaining: number): { text: string; bar: string } {
   return { text: 'text-emerald-300', bar: 'bg-emerald-500' }
 }
 
-function GeminiBurnPanel({ usage }: { usage: GeminiUsage }) {
+function GeminiBurnPanel({ usage, verifiedAt }: { usage: GeminiUsage; verifiedAt: string }) {
   const tone = geminiTone(usage.estimatedRemaining)
   const pct = usage.baselineAmount > 0 ? Math.max(0, Math.min(100, (usage.estimatedRemaining / usage.baselineAmount) * 100)) : 0
   const agents = (['War', 'Michelle', 'Kelly'] as const)
@@ -84,7 +86,7 @@ function GeminiBurnPanel({ usage }: { usage: GeminiUsage }) {
       <p className={'text-2xl font-bold ' + tone.text}>
         {formatUsd2(usage.estimatedRemaining)}{' '}
         <span className="text-sm font-semibold text-zinc-400">
-          of {formatUsd2(usage.baselineAmount)} {usage.recalibrated ? 'recalibrated' : 'verified ' + geminiVerifiedLabel(geminiSnapshotVerifiedAt())}
+          of {formatUsd2(usage.baselineAmount)} {usage.recalibrated ? 'recalibrated' : 'verified ' + geminiVerifiedLabel(verifiedAt)}
         </span>
       </p>
       <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-zinc-800" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label="Gemini prepaid remaining">
@@ -108,10 +110,12 @@ function BillCard({
   onEdit,
   onDelete,
   geminiUsage,
+  geminiVerifiedAt,
 }: {
   item: MergedBill
   onEdit: () => void
   onDelete?: () => void
+  geminiVerifiedAt?: string
   geminiUsage?: GeminiUsage
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -166,7 +170,7 @@ function BillCard({
         </div>
       ) : null}
 
-      {geminiUsage ? <GeminiBurnPanel usage={geminiUsage} /> : null}
+      {geminiUsage ? <GeminiBurnPanel usage={geminiUsage} verifiedAt={geminiVerifiedAt ?? geminiSnapshotVerifiedAt()} /> : null}
 
       {item.status ? (
         <p className={'mt-3 text-sm ' + (item.needsEdit && !item.edited ? 'font-semibold text-amber-200' : 'text-zinc-200')}>{item.status}</p>
@@ -350,11 +354,16 @@ function parseAmount(value: string): number | null {
 }
 
 export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
+  // Snapshot shown on screen: the bundled one until Sync pulls a fresher ./bills.json.
+  const [snapshot, setSnapshot] = useState<BillsSnapshot>(BILLS_SNAPSHOT)
+  const [syncing, setSyncing] = useState(false)
+  const [syncStatus, setSyncStatus] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
+  const syncingRef = useRef(false)
   const [state, setState] = useState<BillsLocalState>(readBillsState)
   // Verified-balance time from the synced Gemini item (Google Cloud Billing sync), not a hardcoded constant.
-  const geminiVerifiedAt = geminiSnapshotVerifiedAt()
+  const geminiVerifiedAt = geminiSnapshotVerifiedAt(snapshot)
   const geminiVerifiedText = geminiVerifiedLabel(geminiVerifiedAt)
-  const [geminiBaseline, setGeminiBaseline] = useState<GeminiBaseline | null>(() => readGeminiBaseline(geminiSnapshotVerifiedAt()))
+  const [geminiBaseline, setGeminiBaseline] = useState<GeminiBaseline | null>(() => readGeminiBaseline(geminiSnapshotVerifiedAt(snapshot)))
   const [filter, setFilter] = useState<Filter>('all')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
@@ -369,27 +378,62 @@ export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
 
   useEffect(() => {
     function onStorage() {
-      setState(readBillsState())
-      setGeminiBaseline(readGeminiBaseline(geminiSnapshotVerifiedAt()))
+      setState(readBillsState(snapshot))
+      setGeminiBaseline(readGeminiBaseline(geminiSnapshotVerifiedAt(snapshot)))
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
-  }, [])
+  }, [snapshot])
 
-  const items = useMemo(() => mergeBills(BILLS_SNAPSHOT, state), [state])
+  // Manual Sync: pull the latest deployed ./bills.json (cache-busted) and re-read saved
+  // local edits from this browser. Saved Personal / Business edits are never cleared.
+  const syncBills = useCallback(async () => {
+    if (syncingRef.current) return
+    syncingRef.current = true
+    setSyncing(true)
+    setSyncStatus(null)
+    try {
+      const fresh = await fetchLatestBills()
+      setSnapshot(fresh)
+      setState(readBillsState(fresh))
+      setGeminiBaseline(readGeminiBaseline(geminiSnapshotVerifiedAt(fresh)))
+      personal.reload()
+      const now = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Los_Angeles' })
+      const gem = fresh.items.find((i) => i.id === 'gemini')
+      const tw = fresh.items.find((i) => i.id === 'twilio')
+      const gemText = gem?.verifiedAt ? ' · Gemini verified ' + (gem.checkedLabel || geminiVerifiedLabel(gem.verifiedAt)) : ''
+      const twText = tw?.amount != null ? ' · Twilio ' + formatUsd2(tw.amount) : ''
+      setSyncStatus({
+        tone: 'ok',
+        text: 'Synced · Updated ' + (fresh.syncedLabel || fresh.syncedAt || 'just now') + gemText + twText + ' · checked ' + now + ' PT',
+      })
+    } catch (err) {
+      const reason = err instanceof Error && err.message ? err.message : 'network error'
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+      setSyncStatus({
+        tone: 'error',
+        text: 'Sync failed (' + (offline ? 'offline' : reason) + '). Showing the last loaded bills.',
+      })
+    } finally {
+      syncingRef.current = false
+      setSyncing(false)
+    }
+  }, [personal])
+
+  const items = useMemo(() => mergeBills(snapshot, state), [state, snapshot])
   const byId = (id: string) => items.find((i) => i.id === id)
   const twilio = byId('twilio')
   const gemini = byId('gemini')
-  const snapshotGeminiAmount = BILLS_SNAPSHOT.items.find((i) => i.id === 'gemini')?.amount ?? null
+  const snapshotGeminiAmount = snapshot.items.find((i) => i.id === 'gemini')?.amount ?? null
   const geminiUsage = useMemo(
     () =>
       computeGeminiUsage(recordings, {
         baseline: geminiBaseline,
         // An edited Gemini amount without a stored baseline time still sets the starting balance.
         snapshotAmount: geminiBaseline ? snapshotGeminiAmount : (gemini?.amount ?? snapshotGeminiAmount),
-        verifiedAt: geminiSnapshotVerifiedAt(),
+        verifiedAt: geminiVerifiedAt,
       }),
-    [recordings, geminiBaseline, gemini?.amount, snapshotGeminiAmount],
+    [recordings, geminiBaseline, gemini?.amount, snapshotGeminiAmount, geminiVerifiedAt],
   )
   const hasRecordings = recordings.length > 0
 
@@ -435,7 +479,7 @@ export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
         status: draft.status,
         notes: draft.notes,
       }
-      const original = BILLS_SNAPSHOT.items.find((i) => i.id === id)
+      const original = snapshot.items.find((i) => i.id === id)
       // Keep the snapshot's precise datetime if the date wasn't changed.
       if (original && draft.date === dateInputValue(original.date)) edit.date = original.date ?? ''
       if (edit.name === undefined && original) edit.name = original.name
@@ -518,19 +562,49 @@ export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
 
   return (
     <section className="space-y-5">
-      <div className="flex items-start justify-between gap-3">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
           <h2 className="text-xl font-semibold text-white">Bills</h2>
-          <p className="text-sm text-zinc-400">Synced snapshot {BILLS_SNAPSHOT.syncedLabel} · Pacific Time</p>
+          <p className="text-sm text-zinc-400">Synced snapshot {snapshot.syncedLabel} · Pacific Time</p>
         </div>
-        <button
-          type="button"
-          onClick={() => setAddingPersonal(true)}
-          className="inline-flex min-h-11 shrink-0 items-center rounded-xl bg-amber-400 px-3 text-sm font-semibold text-zinc-950"
-        >
-          + Add Bill
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void syncBills()}
+            disabled={syncing}
+            aria-busy={syncing}
+            data-testid="bills-sync"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#9999ff]/70 bg-[#9999ff]/15 px-3 text-sm font-semibold text-[#c7c7ff] disabled:opacity-60"
+          >
+            <span aria-hidden="true" className={'inline-block text-base leading-none ' + (syncing ? 'animate-spin' : '')}>
+              ↻
+            </span>
+            {syncing ? 'Syncing...' : 'Sync'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setAddingPersonal(true)}
+            className="inline-flex min-h-11 items-center rounded-xl bg-amber-400 px-3 text-sm font-semibold text-zinc-950"
+          >
+            + Add Bill
+          </button>
+        </div>
       </div>
+      {syncStatus ? (
+        <p
+          role="status"
+          aria-live="polite"
+          data-testid="bills-sync-status"
+          className={
+            '-mt-3 rounded-xl border px-3 py-2 text-sm ' +
+            (syncStatus.tone === 'ok'
+              ? 'border-emerald-400/40 bg-emerald-400/10 text-emerald-200'
+              : 'border-rose-400/40 bg-rose-400/10 text-rose-200')
+          }
+        >
+          {syncStatus.text}
+        </p>
+      ) : null}
 
       <div className="grid grid-cols-3 gap-2 md:gap-3" data-testid="bills-summary">
         <SummaryTile label="Personal Monthly Total" value={formatSheetMoney(personalTotal)} sub={personal.state.items.length + ' personal bills'} />
@@ -569,7 +643,7 @@ export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-lg font-semibold text-white">Business Expenses</h3>
-          <p className="text-sm text-zinc-400">Stu 25 · Bills &amp; Budget · Synced snapshot {BILLS_SNAPSHOT.syncedLabel} · Pacific Time</p>
+          <p className="text-sm text-zinc-400">Stu 25 · Bills &amp; Budget · Synced snapshot {snapshot.syncedLabel} · Pacific Time</p>
         </div>
         <button
           type="button"
@@ -651,6 +725,7 @@ export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
                   onEdit={() => setEditingId(item.id)}
                   onDelete={() => removeItem(item.id)}
                   geminiUsage={item.id === 'gemini' && hasRecordings ? geminiUsage : undefined}
+                  geminiVerifiedAt={geminiVerifiedAt}
                 />
               ))}
             </div>

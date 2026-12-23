@@ -40,7 +40,10 @@ export function usePersonalBills() {
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
   }, [])
-  return { state, save }
+  function reload() {
+    setState(readPersonalBills())
+  }
+  return { state, save, reload }
 }
 
 function parseMoney(value: string): number {

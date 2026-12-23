@@ -84,10 +84,9 @@ export function geminiSnapshotVerifiedAt(snapshot: BillsSnapshot = BILLS_SNAPSHO
   return v && Number.isFinite(new Date(v).getTime()) ? v : GEMINI_VERIFIED_AT
 }
 
-function migrateGeminiBalance(state: BillsLocalState): { state: BillsLocalState; changed: boolean } {
+function migrateGeminiBalance(state: BillsLocalState, verifiedAt: string = geminiSnapshotVerifiedAt()): { state: BillsLocalState; changed: boolean } {
   // Checked on every load: a Gemini edit saved before the latest synced verified balance is
   // stale and is dropped, so newer Google Cloud Billing syncs always show through.
-  const verifiedAt = geminiSnapshotVerifiedAt()
   const migrationKey = 'gemini_verified_' + verifiedAt
   const done = state.migrations ?? []
   const next: BillsLocalState = {
@@ -112,7 +111,7 @@ function migrateGeminiBalance(state: BillsLocalState): { state: BillsLocalState;
   return { state: changed ? next : state, changed }
 }
 
-export function readBillsState(): BillsLocalState {
+export function readBillsState(snapshot?: BillsSnapshot): BillsLocalState {
   try {
     const raw = localStorage.getItem(BILLS_KEY)
     if (!raw) return EMPTY_STATE
@@ -124,7 +123,7 @@ export function readBillsState(): BillsLocalState {
     }
     if (parsed.editedAt && typeof parsed.editedAt === 'object') state.editedAt = parsed.editedAt
     if (Array.isArray(parsed.migrations)) state.migrations = parsed.migrations.filter((m) => typeof m === 'string')
-    const migrated = migrateGeminiBalance(state)
+    const migrated = migrateGeminiBalance(state, snapshot ? geminiSnapshotVerifiedAt(snapshot) : undefined)
     if (migrated.changed) writeBillsState(migrated.state)
     return migrated.state
   } catch {
@@ -224,3 +223,35 @@ export function dateInputValue(value: string | undefined): string {
   return parts
 }
 
+
+/** Validate a bills.json payload fetched at runtime. Returns null when it is not a usable snapshot. */
+export function parseBillsSnapshot(data: unknown): BillsSnapshot | null {
+  if (!data || typeof data !== 'object') return null
+  const d = data as Partial<BillsSnapshot>
+  if (!Array.isArray(d.items) || d.items.length === 0) return null
+  const items = d.items.filter(
+    (i): i is BillItem => !!i && typeof i === 'object' && typeof (i as BillItem).id === 'string' && typeof (i as BillItem).name === 'string',
+  )
+  if (items.length !== d.items.length) return null
+  return {
+    version: typeof d.version === 'number' ? d.version : BILLS_SNAPSHOT.version,
+    syncedAt: typeof d.syncedAt === 'string' ? d.syncedAt : BILLS_SNAPSHOT.syncedAt,
+    syncedLabel: typeof d.syncedLabel === 'string' ? d.syncedLabel : BILLS_SNAPSHOT.syncedLabel,
+    items,
+  }
+}
+
+/** Fetch the latest deployed bills.json, bypassing every cache. Throws on network / HTTP / JSON errors. */
+export async function fetchLatestBills(): Promise<BillsSnapshot> {
+  const res = await fetch('./bills.json?t=' + Date.now(), { cache: 'no-store' })
+  if (!res.ok) throw new Error('HTTP ' + res.status)
+  let data: unknown
+  try {
+    data = await res.json()
+  } catch {
+    throw new Error('bad JSON')
+  }
+  const parsed = parseBillsSnapshot(data)
+  if (!parsed) throw new Error('unexpected bills.json format')
+  return parsed
+}
