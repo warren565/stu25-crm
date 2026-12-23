@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { formatTimestamp } from '../lib/dates'
 import { countTestRows, field, isTestRow, matchesQuery } from '../lib/fields'
 import { countPendingSignature, signWellBucket, signWellStatus, type SignWellBucket } from '../lib/signwell'
@@ -6,6 +6,15 @@ import type { BaserowRow } from '../types'
 import { Card, SearchField, TestBadge, TestExcludedNote } from '../components/ui'
 import { EMPTY_IGNORED, type IgnoredState } from '../lib/ignored'
 import { isIgnoredSignWell, isStalePendingSignWell, signWellPendingHours } from '../lib/ignoredSignwell'
+import { SignWellCreateModal } from './SignWellCreateModal'
+import {
+  mergeCreatedSignWell,
+  readCreatedSignWellDetails,
+  readCreatedSignWellRows,
+  downloadUploadedPdf,
+  printContract,
+  SIGNWELL_APP_URL,
+} from '../lib/signwellCreate'
 
 type Props = {
   documents: BaserowRow[]
@@ -108,10 +117,26 @@ export function SignWellView({
   const [showIgnored, setShowIgnored] = useState(false)
   // Pending / Unsigned is the default so unsigned agreements show first.
   const [filter, setFilter] = useState<FilterId>('pending')
+  // "+ Create SignWell": rows created from this page (mirrored in localStorage so they
+  // survive the app's periodic Baserow reload and tab switches).
+  const [createdRows, setCreatedRows] = useState<BaserowRow[]>(readCreatedSignWellRows)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [createNotice, setCreateNotice] = useState('')
+  const [highlightId, setHighlightId] = useState<number | null>(null)
+
+  useEffect(() => {
+    function sync() {
+      setCreatedRows(readCreatedSignWellRows())
+    }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [])
+
+  const allDocuments = useMemo(() => mergeCreatedSignWell(documents, createdRows), [documents, createdRows])
 
   const inScope = useMemo(
-    () => documents.filter((row) => !(hideTest && isTestRow(row))),
-    [documents, hideTest],
+    () => allDocuments.filter((row) => !(hideTest && isTestRow(row))),
+    [allDocuments, hideTest],
   )
   // Ignored agreements are out of every list and count except "Show ignored".
   const scoped = useMemo(
@@ -180,11 +205,29 @@ export function SignWellView({
             ({counts.pending} pending · {counts.signed} signed)
           </span>
         </h2>
-        <TestExcludedNote count={countTestRows(documents)} hidden={hideTest} />
+        <TestExcludedNote count={countTestRows(allDocuments)} hidden={hideTest} />
         {ignoredCount > 0 ? (
           <span className="block text-[11px] font-medium text-zinc-500">{ignoredCount} ignored</span>
         ) : null}
       </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setCreateOpen(true)}
+          data-testid="signwell-create-button"
+          className="inline-flex min-h-12 w-full items-center justify-center rounded-2xl bg-emerald-500 px-5 text-base font-bold text-zinc-950 shadow-lg shadow-emerald-500/20 active:bg-emerald-400 sm:w-auto"
+        >
+          + Create SignWell
+        </button>
+      </div>
+      {createNotice ? (
+        <div
+          data-testid="signwell-create-notice"
+          className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-100"
+        >
+          {createNotice}
+        </div>
+      ) : null}
       {notice ? (
         <div className="rounded-2xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">{notice}</div>
       ) : null}
@@ -295,6 +338,9 @@ export function SignWellView({
             const url = field(row, 'SignWell_URL', 'signwell_url')
             const raw = signWellStatus(row)
             const bucket = signWellBucket(row)
+            const createdHere = createdRows.some((item) => item.id === row.id)
+            const createdDetails = createdHere ? readCreatedSignWellDetails()[String(row.id)] : undefined
+            const isDraft = createdHere && /^draft/i.test(raw)
             const sent = field(row, 'Sent_At', 'sent_at')
             const completed = field(row, 'Completed_At', 'completed_at')
             const amount = field(row, 'Amount', 'amount')
@@ -305,13 +351,13 @@ export function SignWellView({
             return (
               <Card
                 key={row.id}
-                className={
+                className={(highlightId === row.id ? 'ring-2 ring-emerald-400 ' : '') + (
                   bucket === 'pending'
                     ? 'border-l-4 border-l-amber-400'
                     : bucket === 'signed'
                       ? 'border-l-4 border-l-emerald-500'
                       : ''
-                }
+                )}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -330,9 +376,19 @@ export function SignWellView({
                       <span className="inline-flex rounded-full border border-zinc-500/50 bg-zinc-700/40 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-zinc-300">
                         Ignored
                       </span>
+                    ) : isDraft ? (
+                      <span
+                        title="Draft saved from the CRM. Not sent through SignWell yet."
+                        className="inline-flex rounded-full border border-sky-400/50 bg-sky-400/15 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-sky-200"
+                      >
+                        Draft · Not Sent
+                      </span>
                     ) : (
                       <SignWellPill bucket={bucket} raw={raw} />
                     )}
+                    {createdHere ? (
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500">Created in CRM</span>
+                    ) : null}
                     {stale ? (
                       <span
                         title={'Pending for ' + pendingAgeLabel(ageHours) + ' (more than 72 hours)'}
@@ -345,14 +401,14 @@ export function SignWellView({
                   </div>
                 </div>
                 <div className="mt-3 grid grid-cols-1 gap-1 text-sm text-zinc-300 sm:grid-cols-2">
-                  <p>Sent: {formatTimestamp(sent)}</p>
+                  <p>{isDraft ? 'Created: ' + formatTimestamp(createdDetails?.createdAt ?? '') : 'Sent: ' + formatTimestamp(sent)}</p>
                   {bucket === 'signed' || completed ? <p>Signed: {formatTimestamp(completed)}</p> : null}
                   {amount ? <p>Amount: {formatAmount(amount)}</p> : null}
                 </div>
                 {raw && raw.toLowerCase() !== bucket ? (
                   <p className="mt-1 text-xs text-zinc-500">SignWell status: {raw}</p>
                 ) : null}
-                {url || ignored || stale ? (
+                {url || ignored || stale || createdHere ? (
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     {url ? (
                       <a
@@ -363,6 +419,27 @@ export function SignWellView({
                       >
                         Open in SignWell
                       </a>
+                    ) : createdHere ? (
+                      <a
+                        href={SIGNWELL_APP_URL}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex min-h-11 items-center rounded-xl bg-emerald-500 px-3 text-sm font-semibold text-zinc-950"
+                      >
+                        Open in SignWell
+                      </a>
+                    ) : null}
+                    {createdDetails ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (createdDetails.pdfBase64) downloadUploadedPdf(createdDetails.pdfName, createdDetails.pdfBase64)
+                          else printContract(createdDetails, new Date(createdDetails.createdAt))
+                        }}
+                        className="inline-flex min-h-11 items-center rounded-xl border border-zinc-600 bg-zinc-800 px-3 text-sm font-semibold text-zinc-200"
+                      >
+                        Download Contract PDF / Print
+                      </button>
                     ) : null}
                     {ignored && onRestore ? (
                       <button
@@ -390,6 +467,20 @@ export function SignWellView({
           })}
         </div>
       )}
+      {createOpen ? (
+        <SignWellCreateModal
+          onClose={() => setCreateOpen(false)}
+          onCreated={(row, message) => {
+            setCreatedRows(readCreatedSignWellRows())
+            setCreateNotice(message)
+            setHighlightId(row.id)
+            setQuery('')
+            setShowIgnored(false)
+            // Drafts and newly sent docs are pending signature.
+            setFilter('pending')
+          }}
+        />
+      ) : null}
     </section>
   )
 }
