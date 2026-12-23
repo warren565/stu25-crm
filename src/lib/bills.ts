@@ -77,15 +77,31 @@ const EMPTY_STATE: BillsLocalState = { edits: {}, added: [], deleted: [] }
  */
 export const GEMINI_BALANCE_MIGRATION = 'gemini_verified_2026-12-22T08:03'
 
+/** Latest verified GCP balance time: the synced Gemini item verifiedAt, else the built-in fallback. */
+export function geminiSnapshotVerifiedAt(snapshot: BillsSnapshot = BILLS_SNAPSHOT): string {
+  const item = snapshot.items.find((i) => i.id === 'gemini')
+  const v = item?.verifiedAt
+  return v && Number.isFinite(new Date(v).getTime()) ? v : GEMINI_VERIFIED_AT
+}
+
 function migrateGeminiBalance(state: BillsLocalState): { state: BillsLocalState; changed: boolean } {
+  // Checked on every load: a Gemini edit saved before the latest synced verified balance is
+  // stale and is dropped, so newer Google Cloud Billing syncs always show through.
+  const verifiedAt = geminiSnapshotVerifiedAt()
+  const migrationKey = 'gemini_verified_' + verifiedAt
   const done = state.migrations ?? []
-  if (done.includes(GEMINI_BALANCE_MIGRATION)) return { state, changed: false }
-  const next: BillsLocalState = { ...state, edits: { ...state.edits }, migrations: [...done, GEMINI_BALANCE_MIGRATION] }
+  const next: BillsLocalState = {
+    ...state,
+    edits: { ...state.edits },
+    migrations: done.includes(migrationKey) ? [...done] : [...done, migrationKey],
+  }
+  let changed = (next.migrations ?? []).length !== done.length
   const edit = state.edits.gemini
   if (edit) {
     const at = state.editedAt?.gemini ? new Date(state.editedAt.gemini).getTime() : NaN
-    const stale = !Number.isFinite(at) || at < new Date(GEMINI_VERIFIED_AT).getTime()
+    const stale = !Number.isFinite(at) || at < new Date(verifiedAt).getTime()
     if (stale) {
+      changed = true
       delete next.edits.gemini
       if (state.editedAt) {
         next.editedAt = { ...state.editedAt }
@@ -93,7 +109,7 @@ function migrateGeminiBalance(state: BillsLocalState): { state: BillsLocalState;
       }
     }
   }
-  return { state: next, changed: true }
+  return { state: changed ? next : state, changed }
 }
 
 export function readBillsState(): BillsLocalState {

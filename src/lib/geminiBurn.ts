@@ -13,15 +13,16 @@ import { field } from './fields'
  */
 export const GEMINI_RATE_PER_MINUTE = 0.09
 /**
- * Verified Google Cloud Billing prepaid balance (project openshit), Dec 22, 2026 8:03 AM PT:
- * $15.65 remaining = $20.00 prepaid added ($5.00 Dec 18 + $15.00 Dec 22) - $4.35 used.
- * Usage before this check is already included in the $15.65, so only calls after it are subtracted.
+ * Verified Google Cloud Billing prepaid balance (project openshit), Dec 23, 2026 6:47 AM PT:
+ * $11.96 remaining = $20.00 prepaid added ($5.00 Dec 18 + $15.00 Dec 22) - $8.04 used.
+ * Usage before this check is already included in the $11.96, so only calls after it are subtracted.
+ * The Gemini bill item's own verifiedAt (updated by the Google Cloud Billing sync) takes precedence.
  */
-export const GEMINI_PREPAID_DEFAULT = 15.65
-export const GEMINI_VERIFIED_AT = '2026-12-22T08:03:00-08:00'
-export const GEMINI_VERIFIED_LABEL = 'Dec 22, 2026 8:03 AM PT'
+export const GEMINI_PREPAID_DEFAULT = 11.96
+export const GEMINI_VERIFIED_AT = '2026-12-23T06:47:00-08:00'
+export const GEMINI_VERIFIED_LABEL = 'Dec 23, 2026 6:47 AM PT'
 export const GEMINI_PREPAID_ADDED = 20
-export const GEMINI_PREPAID_USED = 4.35
+export const GEMINI_PREPAID_USED = 8.04
 
 /** war/.google_api_key saved (birth time) Dec 21, 2026 7:34:41 AM PT. */
 export const GEMINI_PAID_KEY_ACTIVATED_AT = '2026-12-21T07:34:41-08:00'
@@ -49,20 +50,36 @@ export type GeminiBaseline = {
  * A recalibration made before the Dec 22, 2026 8:03 AM PT verified balance (or with an
  * unreadable time) is stale: it was based on the old $5.00 prepaid figure.
  */
-export function isStaleGeminiBaseline(baseline: GeminiBaseline | null): boolean {
+export function isStaleGeminiBaseline(baseline: GeminiBaseline | null, verifiedAt?: string | null): boolean {
   if (!baseline) return false
   const at = new Date(baseline.at).getTime()
-  return !Number.isFinite(at) || at < new Date(GEMINI_VERIFIED_AT).getTime()
+  return !Number.isFinite(at) || at < geminiVerifiedMs(verifiedAt)
 }
 
-export function readGeminiBaseline(): GeminiBaseline | null {
+/** Time of the verified GCP balance: the synced Gemini item's verifiedAt, else the built-in fallback. */
+export function geminiVerifiedMs(verifiedAt?: string | null): number {
+  const synced = verifiedAt ? new Date(verifiedAt).getTime() : NaN
+  return Number.isFinite(synced) ? synced : new Date(GEMINI_VERIFIED_AT).getTime()
+}
+
+/** Label like "Dec 23, 2026 6:47 AM PT" for a verified-balance time. */
+export function geminiVerifiedLabel(verifiedAt?: string | null): string {
+  const ms = geminiVerifiedMs(verifiedAt)
+  if (ms === new Date(GEMINI_VERIFIED_AT).getTime()) return GEMINI_VERIFIED_LABEL
+  const d = new Date(ms)
+  const day = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/Los_Angeles' })
+  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Los_Angeles' })
+  return day + ' ' + time + ' PT'
+}
+
+export function readGeminiBaseline(verifiedAt?: string | null): GeminiBaseline | null {
   try {
     const raw = localStorage.getItem(GEMINI_BASELINE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<GeminiBaseline>
     if (typeof parsed.at === 'string' && typeof parsed.amount === 'number' && Number.isFinite(parsed.amount)) {
       const baseline = { at: parsed.at, amount: parsed.amount }
-      if (isStaleGeminiBaseline(baseline)) {
+      if (isStaleGeminiBaseline(baseline, verifiedAt)) {
         try {
           localStorage.removeItem(GEMINI_BASELINE_KEY)
         } catch {
@@ -165,14 +182,19 @@ export type GeminiUsage = {
 
 export function computeGeminiUsage(
   recordings: BaserowRow[],
-  options: { baseline?: GeminiBaseline | null; snapshotAmount?: number | null } = {},
+  options: {
+    baseline?: GeminiBaseline | null
+    snapshotAmount?: number | null
+    /** Gemini bill item verifiedAt (ISO) from the synced bills snapshot; falls back to GEMINI_VERIFIED_AT. */
+    verifiedAt?: string | null
+  } = {},
 ): GeminiUsage {
   const activation = new Date(GEMINI_PAID_KEY_ACTIVATED_AT).getTime()
   const kellyFrom = new Date(KELLY_PAID_KEY_FROM).getTime()
   const baseline = options.baseline ?? null
   const baselineMs = baseline ? new Date(baseline.at).getTime() : NaN
   const recalibrated = baseline != null && Number.isFinite(baselineMs)
-  const verifiedMs = new Date(GEMINI_VERIFIED_AT).getTime()
+  const verifiedMs = geminiVerifiedMs(options.verifiedAt)
   const baselineAmount = recalibrated
     ? baseline!.amount
     : options.snapshotAmount != null && Number.isFinite(options.snapshotAmount)
@@ -193,7 +215,7 @@ export function computeGeminiUsage(
     if (!agent) continue
     const at = parseRecordedAt(field(row, 'Recorded_At', 'recorded_at', 'Timestamp'))
     if (at == null) continue
-    // Usage before the verified balance check is already reflected in the verified $15.65.
+    // Usage before the verified balance check is already reflected in the verified balance.
     const start = Math.max(activation, verifiedMs, agent === 'Kelly' ? kellyFrom : activation, recalibrated ? baselineMs : activation)
     if (at < start) continue
     const secs = parseDurationSeconds(field(row, 'Duration_Sec', 'duration_sec', 'Duration', 'duration'))

@@ -270,8 +270,10 @@ export function effectiveStatus(item: EmailItem, state: EmailLocalState): string
 }
 
 export function isReadEmail(item: EmailItem, state: EmailLocalState): boolean {
+  // Emails Warren sent (outbound replies, Status "Sent") and CRM outbox rows are never unread.
+  if ((item.direction || '').toLowerCase() === 'outbound') return true
   const s = effectiveStatus(item, state)
-  return s === 'read' || s === 'archived'
+  return s === 'read' || s === 'archived' || s === 'sent' || s === 'outbox_pending' || s.startsWith('outbox_')
 }
 
 /** Save a moved sender into Contacts so future emails from them stay In-Network. */

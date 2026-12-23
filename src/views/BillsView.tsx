@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  geminiSnapshotVerifiedAt,
   BILLS_SNAPSHOT,
   CATEGORY_LABELS,
   dateInputValue,
@@ -19,7 +20,7 @@ import {
   GEMINI_BURN_NOTE,
   GEMINI_PREPAID_ADDED,
   GEMINI_PREPAID_USED,
-  GEMINI_VERIFIED_LABEL,
+  geminiVerifiedLabel,
   GEMINI_RATE_PER_MINUTE,
   computeGeminiUsage,
   formatSinceLabel,
@@ -71,7 +72,7 @@ function GeminiBurnPanel({ usage }: { usage: GeminiUsage }) {
       <p className={'text-2xl font-bold ' + tone.text}>
         {formatUsd2(usage.estimatedRemaining)}{' '}
         <span className="text-sm font-semibold text-zinc-400">
-          of {formatUsd2(usage.baselineAmount)} {usage.recalibrated ? 'recalibrated' : 'verified ' + GEMINI_VERIFIED_LABEL}
+          of {formatUsd2(usage.baselineAmount)} {usage.recalibrated ? 'recalibrated' : 'verified ' + geminiVerifiedLabel(geminiSnapshotVerifiedAt())}
         </span>
       </p>
       <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-zinc-800" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label="Gemini prepaid remaining">
@@ -300,7 +301,10 @@ function parseAmount(value: string): number | null {
 
 export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
   const [state, setState] = useState<BillsLocalState>(readBillsState)
-  const [geminiBaseline, setGeminiBaseline] = useState<GeminiBaseline | null>(readGeminiBaseline)
+  // Verified-balance time from the synced Gemini item (Google Cloud Billing sync), not a hardcoded constant.
+  const geminiVerifiedAt = geminiSnapshotVerifiedAt()
+  const geminiVerifiedText = geminiVerifiedLabel(geminiVerifiedAt)
+  const [geminiBaseline, setGeminiBaseline] = useState<GeminiBaseline | null>(() => readGeminiBaseline(geminiSnapshotVerifiedAt()))
   const [filter, setFilter] = useState<Filter>('all')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
@@ -313,7 +317,7 @@ export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
   useEffect(() => {
     function onStorage() {
       setState(readBillsState())
-      setGeminiBaseline(readGeminiBaseline())
+      setGeminiBaseline(readGeminiBaseline(geminiSnapshotVerifiedAt()))
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
@@ -330,6 +334,7 @@ export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
         baseline: geminiBaseline,
         // An edited Gemini amount without a stored baseline time still sets the starting balance.
         snapshotAmount: geminiBaseline ? snapshotGeminiAmount : (gemini?.amount ?? snapshotGeminiAmount),
+        verifiedAt: geminiSnapshotVerifiedAt(),
       }),
     [recordings, geminiBaseline, gemini?.amount, snapshotGeminiAmount],
   )
@@ -468,7 +473,7 @@ export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
                 ? 'Recalibrated on this phone · ' + formatUsd2(geminiUsage.baselineAmount)
                 : gemini?.edited
                   ? 'Edited on this phone'
-                  : 'Verified ' + GEMINI_VERIFIED_LABEL + ' · ' + formatUsd2(GEMINI_PREPAID_ADDED) + ' added ($5 Dec 18 + $15 Dec 22) · ' + formatUsd2(GEMINI_PREPAID_USED) + ' used'
+                  : 'Verified ' + geminiVerifiedText + ' · ' + formatUsd2(GEMINI_PREPAID_ADDED) + ' added ($5 Dec 18 + $15 Dec 22) · ' + formatUsd2(GEMINI_PREPAID_USED) + ' used'
           }
           tone={hasRecordings && geminiUsage.estimatedRemaining < 1.5 ? 'amber' : 'default'}
         />

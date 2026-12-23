@@ -255,6 +255,9 @@ function Bubble({
  * ---------------------------------------------------------------------------------------- */
 const statusWrites = new Map<number, { status: 'Read' | 'Unread'; promise: Promise<void> }>()
 
+/** Texts tab: conversations shown per page. */
+const PAGE_SIZE = 10
+
 function writeStatuses(token: string, tableId: number, rowIds: number[], status: 'Read' | 'Unread'): Promise<void> {
   const fresh: number[] = []
   const waits: Promise<void>[] = []
@@ -511,6 +514,7 @@ export function TextsView({
   const [error, setError] = useState('')
   const [missing, setMissing] = useState(false)
   const [query, setQuery] = useState('')
+  const [page, setPage] = useState(1)
   const [threadQuery, setThreadQuery] = useState('')
   const [state, setState] = useState<TextLocalState>(readTextState)
   const [openPhone, setOpenPhone] = useState<string | null>(null)
@@ -627,6 +631,13 @@ export function TextsView({
       return qd.length >= 3 && t.phone.replace(/\D/g, '').includes(qd)
     })
   }, [threads, query])
+
+  // 10 conversations per page; currentPage clamps if the filtered list shrinks.
+  const pageCount = Math.max(1, Math.ceil(list.length / PAGE_SIZE))
+  const currentPage = Math.min(page, pageCount)
+  const pageList = list.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
+  const pageStart = list.length ? (currentPage - 1) * PAGE_SIZE + 1 : 0
+  const pageEnd = Math.min(list.length, currentPage * PAGE_SIZE)
 
   const existing = openPhone ? threads.find((t) => t.phone === openPhone) ?? null : null
   const open: TextThread | null = useMemo(() => {
@@ -991,7 +1002,10 @@ export function TextsView({
       <input
         type="search"
         value={query}
-        onChange={(e) => setQuery(e.target.value)}
+        onChange={(e) => {
+          setQuery(e.target.value)
+          setPage(1)
+        }}
         placeholder="Search name, business, phone, message…"
         aria-label="Search texts"
         className={searchClass}
@@ -1017,7 +1031,7 @@ export function TextsView({
         <p className="py-8 text-center text-sm text-zinc-400">No conversations match your search.</p>
       ) : (
         <ul className="space-y-2">
-          {list.map((t) => {
+          {pageList.map((t) => {
             const title = threadTitle(t)
             const preview =
               (t.last.direction === 'outbound' ? 'You: ' : '') +
@@ -1062,6 +1076,35 @@ export function TextsView({
           })}
         </ul>
       )}
+      {!loading && !missing && list.length > 0 ? (
+        <nav className="flex items-center justify-between gap-3" aria-label="Texts pages">
+          <button
+            type="button"
+            disabled={currentPage <= 1}
+            onClick={() => {
+              setPage(Math.max(1, currentPage - 1))
+              window.scrollTo({ top: 0 })
+            }}
+            className="min-h-11 rounded-xl border border-zinc-700 px-4 text-sm font-semibold text-zinc-100 disabled:opacity-40"
+          >
+            Previous
+          </button>
+          <p className="text-center text-sm text-zinc-400">
+            Showing {pageStart}–{pageEnd} of {list.length} · Page {currentPage} of {pageCount}
+          </p>
+          <button
+            type="button"
+            disabled={currentPage >= pageCount}
+            onClick={() => {
+              setPage(Math.min(pageCount, currentPage + 1))
+              window.scrollTo({ top: 0 })
+            }}
+            className="min-h-11 rounded-xl border border-zinc-700 px-4 text-sm font-semibold text-zinc-100 disabled:opacity-40"
+          >
+            Next
+          </button>
+        </nav>
+      ) : null}
       {demo && threads.length ? (
         <p className="text-center text-[11px] text-zinc-500">Demo Mode shows fictional sample conversations only.</p>
       ) : null}
