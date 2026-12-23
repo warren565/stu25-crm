@@ -172,6 +172,8 @@ export function buildEngagedCalls(opts: {
   excludeTest?: boolean
   /** Include voicemail / IVR / non-human calls longer than 45s too. */
   includeNonConversations?: boolean
+  /** Always include this Call Recordings row (notification bell "Call Details"), even if under 45s. */
+  includeRowId?: number | null
 }): EngagedCall[] {
   const index = buildLeadIndex(opts.leads)
   const out: EngagedCall[] = []
@@ -179,11 +181,12 @@ export function buildEngagedCalls(opts: {
     const agent = engagedAgent(row)
     if (!agent) continue
     const seconds = callDuration(row)
-    if (seconds == null || !(seconds > ENGAGED_MIN_SEC)) continue
+    const forced = opts.includeRowId != null && row.id === opts.includeRowId
+    if (!forced && (seconds == null || !(seconds > ENGAGED_MIN_SEC))) continue
     const test = isTestRow(row)
     if (opts.excludeTest && test) continue
     const conversation = isConversation(row)
-    if (!conversation && !opts.includeNonConversations) continue
+    if (!conversation && !opts.includeNonConversations && !forced) continue
     let source = recordingSource(row)
     const rawUrl = field(row, 'Recording_URL', 'recording_url')
     // Demo Mode sample audio shipped with the CRM (relative path).
@@ -224,7 +227,7 @@ export function buildEngagedCalls(opts: {
       row,
       id: row.id,
       agent,
-      seconds,
+      seconds: seconds ?? 0,
       timeMs: callTimeMs(row),
       business: business || 'Unknown business',
       phone,

@@ -1,4 +1,5 @@
 import { LiveIndicator } from '../components/LiveIndicator'
+import { OPEN_ENGAGED_EVENT, takePendingEngagedFocus, type EngagedFocus } from '../lib/linkNotifications'
 import { useEffect, useMemo, useState } from 'react'
 import { formatDuration, formatTimestamp, pacificDateKey } from '../lib/dates'
 import { countTestRows, field, isTestRow } from '../lib/fields'
@@ -1472,6 +1473,23 @@ export function CampaignsView({
 }: Props) {
   // Campaigns sub-navigation: Overview (campaign list) | 45s+ Conversations.
   const [subView, setSubView] = useState<'overview' | 'engaged'>('overview')
+  // Notification bell "Listen / Call Details": open the 45s+ Conversations sub-view on that call.
+  const [engagedFocus, setEngagedFocus] = useState<EngagedFocus | null>(null)
+  useEffect(() => {
+    const pending = takePendingEngagedFocus()
+    if (pending) {
+      setEngagedFocus(pending)
+      setSubView('engaged')
+    }
+    const onFocus = (e: Event) => {
+      const d = (e as CustomEvent<EngagedFocus>).detail
+      takePendingEngagedFocus()
+      setEngagedFocus(d ? { ...d, nonce: Date.now() } : { business: '', phone: '', recordingRowId: null, nonce: Date.now() })
+      setSubView('engaged')
+    }
+    window.addEventListener(OPEN_ENGAGED_EVENT, onFocus)
+    return () => window.removeEventListener(OPEN_ENGAGED_EVENT, onFocus)
+  }, [])
   const engagedCount = useMemo(() => countEngagedCalls(recordings, leads, true), [recordings, leads])
   const [state, setState] = useState<CampaignsLocalState>(readCampaignsState)
   const [tags, setTags] = useState<CallTags>(readCallTags)
@@ -1712,6 +1730,7 @@ export function CampaignsView({
           demo={demo}
           lastUpdated={lastUpdated}
           onRefresh={onRefresh}
+          focus={engagedFocus}
         />
       ) : (
       <>

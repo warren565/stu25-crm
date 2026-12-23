@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ConnectScreen } from './components/ConnectScreen'
 import { Header } from './components/Header'
+import {
+  HANDLED_NOTIFICATIONS_EVENT,
+  NOTIFICATION_POLL_MS,
+  OPEN_ENGAGED_EVENT,
+  buildLinkNotifications,
+  readHandledNotifications,
+  writeHandledNotifications,
+} from './lib/linkNotifications'
+import { useWebsiteResearch } from './lib/websiteResearch'
 import { TabBar } from './components/TabBar'
 import { EmailView } from './views/EmailView'
 import { TextsView } from './views/TextsView'
@@ -29,6 +38,7 @@ import {
   updateBookingStatusAndNotes,
   fetchCrmData,
   baserowRateLimitedUntil,
+  fetchTable,
   updateBookingStatus,
   updateBusinessName,
   updateRecordingName,
@@ -194,6 +204,25 @@ export default function App() {
   const [textVersion, setTextVersion] = useState(0)
   // Text buttons anywhere in the CRM open the in-app Texts thread/composer (never the phone's Messages app).
   const [textTarget, setTextTarget] = useState<TextTarget | null>(null)
+  // Notification bell: link / service requests from War / Kelly campaign calls and inbound campaign texts.
+  const [handledNotifications, setHandledNotifications] = useState<Record<string, number>>(readHandledNotifications)
+  const [notifCheckedAt, setNotifCheckedAt] = useState<Date | null>(null)
+  const [notifRefreshing, setNotifRefreshing] = useState(false)
+  const { index: notifResearch } = useWebsiteResearch()
+  useEffect(() => {
+    const sync = () => setHandledNotifications(readHandledNotifications())
+    window.addEventListener(HANDLED_NOTIFICATIONS_EVENT, sync)
+    window.addEventListener('storage', sync)
+    return () => {
+      window.removeEventListener(HANDLED_NOTIFICATIONS_EVENT, sync)
+      window.removeEventListener('storage', sync)
+    }
+  }, [])
+  useEffect(() => {
+    const onOpenEngaged = () => setTab('campaigns')
+    window.addEventListener(OPEN_ENGAGED_EVENT, onOpenEngaged)
+    return () => window.removeEventListener(OPEN_ENGAGED_EVENT, onOpenEngaged)
+  }, [])
   const [invoicePrefillCustomer, setInvoicePrefillCustomer] = useState<CustomerItem | null>(null)
   const [emailVersion, setEmailVersion] = useState(0)
   // Calls inbox: ids of inbound calls Warren marked "Heard" (localStorage only, never Baserow).
@@ -1598,6 +1627,69 @@ export default function App() {
     setTab('overview')
   }
 
+  const linkNotifications = useMemo(
+    () =>
+      buildLinkNotifications({
+        recordings: data.recordings,
+        leads: data.leads,
+        texts: textItems,
+        research: notifResearch,
+        includeTest: !hideTest,
+      }),
+    [data.recordings, data.leads, textItems, notifResearch, hideTest],
+  )
+
+  const refreshNotifications = useCallback(async () => {
+    if (demo) {
+      setNotifCheckedAt(new Date())
+      return
+    }
+    if (!token) return
+    setNotifRefreshing(true)
+    try {
+      const [recs, texts] = await Promise.all([fetchTable(token, CASCADE_TABLES.recordings), fetchTexts(token)])
+      setData((prev) => ({ ...prev, recordings: recs }))
+      setTextItems((prev) => {
+        const ids = new Set(texts.items.map((i) => i.messageId))
+        const pendingLocal = prev.filter((i) => !ids.has(i.messageId) && (i.status || '').toLowerCase() === 'outbox_pending')
+        return [...texts.items, ...pendingLocal]
+      })
+      setNotifCheckedAt(new Date())
+    } catch {
+      // Keep the last good list; the next 30s tick retries.
+    } finally {
+      setNotifRefreshing(false)
+    }
+  }, [demo, token])
+
+  // Real-time bell: poll Call Recordings + Text Messages every 30 seconds while visible.
+  useEffect(() => {
+    if (demo || !token) return
+    setNotifCheckedAt(new Date())
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshNotifications()
+    }, NOTIFICATION_POLL_MS)
+    return () => window.clearInterval(id)
+  }, [demo, token, refreshNotifications])
+
+  const markNotificationHandled = (id: string) => {
+    const next = { ...readHandledNotifications(), [id]: Date.now() }
+    writeHandledNotifications(next)
+    setHandledNotifications(next)
+  }
+  const undoNotificationHandled = (id: string) => {
+    const next = { ...readHandledNotifications() }
+    delete next[id]
+    writeHandledNotifications(next)
+    setHandledNotifications(next)
+  }
+  const markAllNotificationsHandled = () => {
+    const next = { ...readHandledNotifications() }
+    for (const n of linkNotifications) if (!next[n.id]) next[n.id] = Date.now()
+    writeHandledNotifications(next)
+    setHandledNotifications(next)
+  }
+
   if (!connected) {
     return (
       <ConnectScreen
@@ -1607,6 +1699,7 @@ export default function App() {
       />
     )
   }
+
 
   return (
     <div className="min-h-svh bg-zinc-950 text-zinc-100">
@@ -1629,6 +1722,18 @@ export default function App() {
           })
         }}
         onDisconnect={disconnect}
+        bell={{
+          notifications: linkNotifications,
+          handled: handledNotifications,
+          loading: notifRefreshing,
+          error: '',
+          demo,
+          lastChecked: notifCheckedAt,
+          onRefresh: () => void refreshNotifications(),
+          onMarkHandled: markNotificationHandled,
+          onUndoHandled: undoNotificationHandled,
+          onMarkAllHandled: markAllNotificationsHandled,
+        }}
       />
       <TabBar active={tab} onChange={setTab} counts={realCounts} signwellPending={signwellPending} emailUnread={emailUnread} textsUnread={textsUnread} invoicesAttention={invoicesAttention} />
 

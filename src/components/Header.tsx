@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { BASEROW_APP_URL } from '../types'
 import { BrandMark } from './BrandMark'
+import { NotificationBell } from './NotificationBell'
+import type { ComponentProps } from 'react'
 
 export const STU25_SITE_URL = 'https://warren565.github.io/stu25/'
 
@@ -137,6 +139,8 @@ type Props = {
   onRefresh: () => void
   onToggleHideTest: () => void
   onDisconnect: () => void
+  /** Link / service request bell (top-right). */
+  bell?: Omit<ComponentProps<typeof NotificationBell>, 'variant'>
 }
 
 export function Header({
@@ -148,6 +152,7 @@ export function Header({
   onRefresh,
   onToggleHideTest,
   onDisconnect,
+  bell,
 }: Props) {
   const disconnectLabel = demo ? 'Exit Demo' : 'Disconnect / Clear Token'
   const syncLine = demo ? 'Demo Mode · fictional sample data' : `Last sync ${lastSyncLabel}`
@@ -181,6 +186,7 @@ export function Header({
               <span className="hidden min-[430px]:inline">{demo ? 'Exit' : 'Disconnect'}</span>
             </button>
             <HomeCopyButton compact />
+            {bell ? <NotificationBell {...bell} variant="mobile" /> : null}
           </div>
         </div>
 
@@ -252,6 +258,7 @@ export function Header({
               {disconnectLabel}
             </button>
             <HomeCopyButton />
+            {bell ? <NotificationBell {...bell} variant="desktop" /> : null}
           </div>
         </div>
 

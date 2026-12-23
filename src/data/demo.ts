@@ -303,6 +303,18 @@ export function buildDemoData(today = pacificDateKey()): CrmData {
       Notes: 'outcome=live_answer; call_status=Answered; transcript: Kelly: Hey, how is it going? | Callee: Good, who is this?',
       Category: 'Fitness',
     }),
+    row(905, {
+      Call_SID: 'DEMO-LINK-3',
+      Agent: 'Kelly',
+      Direction: 'outbound',
+      Caller_Phone: '+15550101006',
+      Business_Name: 'DEMO Sample Dental Studio',
+      Duration_Sec: '64',
+      Recording_URL: './demo-call-sample.wav',
+      Recorded_At: `${today}T17:20:00Z`,
+      Notes: 'outcome=live_answer; call_status=Answered; [LINK_REQUESTED]; transcript: Kelly: This is Kelly — me and my husband Warren have a family business out here in Las Vegas. | Callee: Okay, the owner is out. | Kelly: No problem, I can text over a preview link. | Callee: Yeah, that works.',
+      Category: 'Dental',
+    }),
     row(904, {
       Call_SID: 'DEMO-45S-VM',
       Agent: 'War',

@@ -353,6 +353,7 @@ export function buildDemoTexts(now = Date.now()): TextItem[] {
     mk(4, '(555) 010-1001', 'Sample Owner', 'DEMO Sample Cafe North', 'outbound', 'Awesome! Warren has slots tomorrow afternoon or Thursday morning — grab any time that fits here: https://calendly.com/stu25', 16, 'outbox_pending', 'auto_agent=Kelly; campaign_sms=true; reply_to_row=3'),
     mk(5, '(555) 010-1002', 'Alex Rivera', 'DEMO Desert Sample Auto', 'inbound', 'Just saw your voicemail about our website. What do you guys do?', 95, 'read'),
     mk(6, '(555) 010-1002', 'Alex Rivera', 'DEMO Desert Sample Auto', 'outbound', 'Hey Alex, this is War with Stu 25. Noticed your current site looks a bit dated on mobile — we build fast modern sites for Vegas shops. Want to hop on a quick call with Warren?', 92, 'sent', 'auto_agent=War; campaign_sms=true; reply_to_row=5'),
+    mk(8, '(555) 010-1003', 'Sample Owner', 'DEMO Sample Auto Detail', 'inbound', 'Can you send me the link to the website preview?', 8, 'unread', 'auto_agent=Kelly; campaign_sms=true'),
     mk(7, '(555) 010-2001', 'Demo Customer', 'DEMO Sample Booking', 'outbound', 'Thanks for booking! See you tomorrow at 10 AM.', 30, 'outbox_pending'),
   ]
 }

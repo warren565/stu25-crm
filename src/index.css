@@ -57,3 +57,50 @@ select {
     animation: none;
   }
 }
+
+/* Notification bell (link / service requests): warm gold glow + shine while unread requests exist. */
+@keyframes stu25-bell-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.55), 0 0 10px 2px rgba(251, 191, 36, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(251, 191, 36, 0), 0 0 18px 6px rgba(251, 191, 36, 0.65);
+  }
+}
+@keyframes stu25-bell-shine {
+  0%, 100% {
+    filter: drop-shadow(0 0 1px rgba(253, 230, 138, 0.6));
+    transform: rotate(0deg);
+  }
+  10% {
+    transform: rotate(12deg);
+  }
+  20% {
+    transform: rotate(-10deg);
+  }
+  30% {
+    transform: rotate(6deg);
+  }
+  40% {
+    transform: rotate(0deg);
+  }
+  50% {
+    filter: drop-shadow(0 0 6px rgba(253, 230, 138, 0.95));
+  }
+}
+.stu25-bell-glow {
+  animation: stu25-bell-glow 1.8s ease-in-out infinite;
+}
+.stu25-bell-shine {
+  animation: stu25-bell-shine 1.8s ease-in-out infinite;
+  transform-origin: 50% 10%;
+}
+@media (prefers-reduced-motion: reduce) {
+  .stu25-bell-glow {
+    animation: none;
+    box-shadow: 0 0 12px 3px rgba(251, 191, 36, 0.55);
+  }
+  .stu25-bell-shine {
+    animation: none;
+  }
+}

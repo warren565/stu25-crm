@@ -6,6 +6,7 @@ import { buildEngagedCalls, formatDur, type EngagedAgent, type EngagedCall } fro
 import { formatPhoneDisplay } from './RecordingsView'
 import { CallButton, EmptyState, SearchField, TextButton } from '../components/ui'
 import type { BaserowRow } from '../types'
+import type { EngagedFocus } from '../lib/linkNotifications'
 
 type Props = {
   recordings: BaserowRow[]
@@ -14,6 +15,8 @@ type Props = {
   demo?: boolean
   lastUpdated?: Date | null
   onRefresh?: () => void
+  /** Notification bell jump: filter to this call and open its review (audio + transcript). */
+  focus?: EngagedFocus | null
 }
 
 export const ENGAGED_POLL_SEC = 20
@@ -129,12 +132,15 @@ function AudioPlayer({ call }: { call: EngagedCall }) {
   )
 }
 
-function EngagedCard({ call, demo }: { call: EngagedCall; demo: boolean }) {
-  const [open, setOpen] = useState(false)
+function EngagedCard({ call, demo, defaultOpen = false }: { call: EngagedCall; demo: boolean; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen)
+  useEffect(() => {
+    if (defaultOpen) setOpen(true)
+  }, [defaultOpen])
   const phoneLabel = formatPhoneDisplay(call.phone)
   const smsHref = 'sms:' + call.phone.replace(/[^\d+]/g, '')
   return (
-    <article className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4" data-testid="engaged-card" data-agent={call.agent}>
+    <article className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4" data-testid="engaged-card" data-agent={call.agent} data-recording-id={call.id}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <h3 className="break-words text-base font-semibold text-white">{call.business}</h3>
@@ -269,7 +275,7 @@ function EngagedCard({ call, demo }: { call: EngagedCall; demo: boolean }) {
   )
 }
 
-export function EngagedCallsSection({ recordings, leads, excludeTest = true, demo = false, lastUpdated = null, onRefresh }: Props) {
+export function EngagedCallsSection({ recordings, leads, excludeTest = true, demo = false, lastUpdated = null, onRefresh, focus = null }: Props) {
   const { index: research } = useWebsiteResearch()
   const [agent, setAgent] = useState<'all' | EngagedAgent>('all')
   const [audioMode, setAudioMode] = useState<AudioMode>('ready')
@@ -278,6 +284,18 @@ export function EngagedCallsSection({ recordings, leads, excludeTest = true, dem
   const [showOther, setShowOther] = useState(false)
   const [checkedAt, setCheckedAt] = useState<Date | null>(() => lastUpdated ?? new Date())
   const [refreshing, setRefreshing] = useState(false)
+  const [focusId, setFocusId] = useState<number | null>(null)
+  useEffect(() => {
+    if (!focus) return
+    setAudioMode('all')
+    setAgent('all')
+    setQuery(focus.business || '')
+    setFocusId(focus.recordingRowId)
+    window.setTimeout(() => {
+      const el = focus.recordingRowId != null ? document.querySelector('[data-recording-id="' + focus.recordingRowId + '"]') : null
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 250)
+  }, [focus])
 
   useEffect(() => {
     if (lastUpdated) setCheckedAt(lastUpdated)
@@ -312,9 +330,15 @@ export function EngagedCallsSection({ recordings, leads, excludeTest = true, dem
     () => buildEngagedCalls({ recordings, leads, research, excludeTest }),
     [recordings, leads, research, excludeTest],
   )
+  const focusedMissing =
+    focusId != null &&
+    !buildEngagedCalls({ recordings, leads, research, excludeTest, includeNonConversations: true }).some((c) => c.id === focusId)
   const withOthers = useMemo(
-    () => (showOther ? buildEngagedCalls({ recordings, leads, research, excludeTest, includeNonConversations: true }) : conversations),
-    [showOther, conversations, recordings, leads, research, excludeTest],
+    () =>
+      showOther || focusedMissing
+        ? buildEngagedCalls({ recordings, leads, research, excludeTest, includeNonConversations: true, includeRowId: focusId })
+        : conversations,
+    [showOther, focusedMissing, focusId, conversations, recordings, leads, research, excludeTest],
   )
 
   const readyCount = withOthers.filter((c) => c.audio === 'ready').length
@@ -411,7 +435,7 @@ export function EngagedCallsSection({ recordings, leads, excludeTest = true, dem
       ) : (
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
           {shown.map((c) => (
-            <EngagedCard key={c.id} call={c} demo={demo} />
+            <EngagedCard key={c.id} call={c} demo={demo} defaultOpen={focusId != null && c.id === focusId} />
           ))}
         </div>
       )}
