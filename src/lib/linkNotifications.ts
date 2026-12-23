@@ -63,6 +63,13 @@ export type LinkNotification = {
   driveUrl: string
   recordingRowId: number | null
   isTest: boolean
+  /** Playable source for the inline player (same approach as 45s+ Conversations). */
+  audioKind: 'drive' | 'audio' | 'pending' | 'none'
+  /** Drive preview URL (iframe) or direct audio URL (<audio>). */
+  audioSrc: string
+  /** Full call transcript (if stored in Notes). */
+  transcript: string
+  summary: string
 }
 
 // ------------------------------------------------------------------ handled state
@@ -285,6 +292,18 @@ function isDoNotCall(lead: BaserowRow | null): boolean {
   return /do not call|bad lead/i.test(selValue(lead.War_Status) + ' ' + selValue(lead.Kelly_Status))
 }
 
+function audioSource(row: BaserowRow): { kind: LinkNotification['audioKind']; src: string } {
+  let src = recordingSource(row)
+  const rawUrl = field(row, 'Recording_URL', 'recording_url')
+  // Demo Mode sample audio shipped with the CRM (relative path), same as 45s+ Conversations.
+  if (src.kind === 'local' && /^\.\/demo-[\w-]+\.(wav|mp3)$/i.test(rawUrl)) {
+    src = { kind: 'audio', src: rawUrl, open: rawUrl }
+  }
+  if (src.kind === 'drive' || src.kind === 'audio') return { kind: src.kind, src: src.src }
+  if (src.kind === 'local') return { kind: 'pending', src: '' }
+  return { kind: 'none', src: '' }
+}
+
 function driveOpenUrl(row: BaserowRow): string {
   const src = recordingSource(row)
   if (src.kind === 'drive' || src.kind === 'audio') return src.open
@@ -377,6 +396,10 @@ export function buildLinkNotifications(opts: {
       driveUrl: driveOpenUrl(row),
       recordingRowId: row.id,
       isTest: test,
+      audioKind: audioSource(row).kind,
+      audioSrc: audioSource(row).src,
+      transcript: transcript.replace(/;\s*twilio_recording=\S+.*$/is, '').trim(),
+      summary: field(row, 'Summary', 'summary'),
     })
   }
 
@@ -440,6 +463,10 @@ export function buildLinkNotifications(opts: {
       driveUrl: '',
       recordingRowId: null,
       isTest: test,
+      audioKind: 'none',
+      audioSrc: '',
+      transcript: '',
+      summary: '',
     })
   }
 

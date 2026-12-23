@@ -3,13 +3,7 @@ import { formatTimestamp } from '../lib/dates'
 import { requestText, canText } from '../lib/textCompose'
 import { formatDur } from '../lib/engagedCalls'
 import { formatPhoneDisplay } from '../views/RecordingsView'
-import {
-  OPEN_ENGAGED_EVENT,
-  REQUEST_LABEL,
-  type LinkNotification,
-  type RequestKind,
-  setPendingEngagedFocus,
-} from '../lib/linkNotifications'
+import { REQUEST_LABEL, type LinkNotification, type RequestKind } from '../lib/linkNotifications'
 
 type Props = {
   notifications: LinkNotification[]
@@ -64,24 +58,18 @@ function NotificationCard({
   onMarkHandled,
   onUndoHandled,
   onClose,
+  expanded,
+  onToggleDetails,
 }: {
   n: LinkNotification
   isHandled: boolean
   onMarkHandled: (id: string) => void
   onUndoHandled: (id: string) => void
   onClose: () => void
+  /** Inline audio / call details expanded inside this card. */
+  expanded: boolean
+  onToggleDetails: (id: string) => void
 }) {
-  const openDetails = () => {
-    setPendingEngagedFocus({ recordingRowId: n.recordingRowId, business: n.business, phone: n.phone })
-    try {
-      window.dispatchEvent(
-        new CustomEvent(OPEN_ENGAGED_EVENT, { detail: { recordingRowId: n.recordingRowId, business: n.business, phone: n.phone } }),
-      )
-    } catch {
-      // ignore
-    }
-    onClose()
-  }
   const btn = 'inline-flex min-h-9 items-center justify-center rounded-lg border px-2.5 text-xs font-semibold'
   return (
     <article
@@ -137,8 +125,14 @@ function NotificationCard({
           </button>
         ) : null}
         {n.source === 'call' ? (
-          <button type="button" data-testid="notif-listen" onClick={openDetails} className={btn + ' border-sky-400/50 bg-sky-500/10 text-sky-200'}>
-            {n.driveUrl ? 'Listen / Call Details' : 'Call Details'}
+          <button
+            type="button"
+            data-testid="notif-listen"
+            aria-expanded={expanded}
+            onClick={() => onToggleDetails(n.id)}
+            className={btn + (expanded ? ' border-sky-300 bg-sky-500/25 text-sky-100' : ' border-sky-400/50 bg-sky-500/10 text-sky-200')}
+          >
+            {expanded ? 'Hide Player' : n.audioKind === 'drive' || n.audioKind === 'audio' ? 'Listen / Call Details' : 'Call Details'}
           </button>
         ) : null}
         {n.phone ? (
@@ -156,7 +150,84 @@ function NotificationCard({
           </button>
         )}
       </div>
+      {expanded ? <InlineCallDetails n={n} onCollapse={() => onToggleDetails(n.id)} /> : null}
     </article>
+  )
+}
+
+
+/** Inline call details + audio player, rendered inside the notification card (no navigation). */
+function InlineCallDetails({ n, onCollapse }: { n: LinkNotification; onCollapse: () => void }) {
+  const turns = n.transcript
+    ? n.transcript
+        .split(/\s*\|\s*/)
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : []
+  return (
+    <div className="mt-3 space-y-2 rounded-xl border border-sky-400/30 bg-zinc-950/70 p-2.5" data-testid="notif-inline-details" data-notif-id={n.id}>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-semibold text-sky-200">Call recording &amp; details</p>
+        <button
+          type="button"
+          onClick={onCollapse}
+          data-testid="notif-collapse"
+          className="inline-flex min-h-8 items-center rounded-lg border border-zinc-600 px-2.5 text-xs font-semibold text-zinc-200"
+        >
+          Collapse
+        </button>
+      </div>
+      {n.audioKind === 'drive' ? (
+        <div data-testid="notif-drive-player">
+          <iframe
+            src={n.audioSrc}
+            title={'Recording: ' + n.business}
+            allow="autoplay"
+            data-testid="notif-drive-iframe"
+            className="h-[120px] w-full max-w-full rounded-xl border border-zinc-700 bg-zinc-950"
+          />
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <a
+              href={n.driveUrl || n.audioSrc}
+              target="_blank"
+              rel="noreferrer"
+              data-testid="notif-open-drive"
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-2.5 text-xs font-semibold text-emerald-200"
+            >
+              <span aria-hidden="true">{'▶'}</span> Open in Drive
+            </a>
+            <span className="text-[11px] text-zinc-500">If the player asks you to sign in, use Open in Drive (Stu 25 Google account).</span>
+          </div>
+        </div>
+      ) : n.audioKind === 'audio' ? (
+        <div data-testid="notif-audio-player">
+          <audio controls preload="metadata" src={n.audioSrc} className="w-full max-w-full" data-testid="notif-audio" />
+        </div>
+      ) : (
+        <p className="rounded-lg border border-dashed border-zinc-700 px-2.5 py-2 text-xs text-zinc-400" data-testid="notif-no-audio">
+          {n.audioKind === 'pending' ? 'Recording saved — waiting for the Google Drive upload to finish.' : 'No recording uploaded for this call yet.'}
+        </p>
+      )}
+      {turns.length > 0 ? (
+        <div className="max-h-48 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-900/70 p-2 text-xs" data-testid="notif-transcript">
+          <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Transcript</p>
+          {turns.map((t, i) => {
+            const callee = /^(callee|caller|customer|prospect)\s*:/i.test(t)
+            return (
+              <p key={i} className={'break-words py-0.5 ' + (callee ? 'text-amber-100' : 'text-zinc-300')}>
+                {t}
+              </p>
+            )
+          })}
+        </div>
+      ) : n.summary ? (
+        <p className="break-words rounded-lg border border-zinc-800 bg-zinc-900/70 p-2 text-xs text-zinc-300" data-testid="notif-summary">
+          {n.summary}
+        </p>
+      ) : (
+        <p className="text-[11px] text-zinc-500">No transcript saved for this call.</p>
+      )}
+    </div>
   )
 }
 
@@ -175,6 +246,9 @@ export function NotificationBell({
 }: Props) {
   const [open, setOpen] = useState(false)
   const [view, setView] = useState<'unread' | 'handled'>('unread')
+  // Only one card's inline player is open at a time; opening another unmounts (stops) the previous one.
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const toggleDetails = (id: string) => setExpandedId((cur) => (cur === id ? null : id))
   const rootRef = useRef<HTMLDivElement | null>(null)
 
   const unread = useMemo(() => notifications.filter((n) => !handled[n.id]), [notifications, handled])
@@ -303,7 +377,16 @@ export function NotificationBell({
                 </p>
               ) : (
                 list.map((n) => (
-                  <NotificationCard key={n.id} n={n} isHandled={Boolean(handled[n.id])} onMarkHandled={onMarkHandled} onUndoHandled={onUndoHandled} onClose={() => setOpen(false)} />
+                  <NotificationCard
+                    key={n.id}
+                    n={n}
+                    isHandled={Boolean(handled[n.id])}
+                    onMarkHandled={onMarkHandled}
+                    onUndoHandled={onUndoHandled}
+                    onClose={() => setOpen(false)}
+                    expanded={expandedId === n.id}
+                    onToggleDetails={toggleDetails}
+                  />
                 ))
               )}
             </div>
