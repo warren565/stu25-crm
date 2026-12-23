@@ -19,6 +19,10 @@ import {
 } from '../lib/signwellCreate'
 import type { BaserowRow } from '../types'
 
+/** Defaults Warren asked for (Dec 23, 2026). The modal unmounts on close, so reopening resets to these. */
+const DEFAULT_BUSINESS = 'STU25'
+const DEFAULT_SIGNER_NAME = 'Warren A Thompson'
+
 type Props = {
   onClose: () => void
   onCreated: (row: BaserowRow, message: string) => void
@@ -58,8 +62,8 @@ export function SignWellCreateModal({ onClose, onCreated }: Props) {
   const [preset, setPreset] = useState<SignWellPresetId>('website')
   const [title, setTitle] = useState(SIGNWELL_PRESETS[0].title)
   const [scope, setScope] = useState(SIGNWELL_PRESETS[0].scope)
-  const [business, setBusiness] = useState('')
-  const [signerName, setSignerName] = useState('')
+  const [business, setBusiness] = useState(DEFAULT_BUSINESS)
+  const [signerName, setSignerName] = useState(DEFAULT_SIGNER_NAME)
   const [signerEmail, setSignerEmail] = useState('')
   const [amount, setAmount] = useState('')
   const [pdfName, setPdfName] = useState('')
