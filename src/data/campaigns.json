@@ -2,6 +2,19 @@
   "version": 1,
   "campaigns": [
     {
+      "id": "kelly-lv-stop-at-10-humans-2026-12-22-1624",
+      "name": "Kelly Las Vegas Stop-at-10-Live-Humans Power Dialer — 2026-12-22",
+      "agent": "Kelly",
+      "status": "Pending",
+      "date": "2026-12-22",
+      "targetCalls": 932,
+      "leadsGenerated": 0,
+      "bookingsGenerated": 0,
+      "summary": "Kelly rolling concurrent power dialer on the direct Twilio->Gemini bridge (concurrency 10); keeps dialing eligible uncalled Las Vegas leads until 10 live humans are connected.",
+      "startRowId": 405,
+      "notes": "Registered Pending at campaign start (startRowId=405). Each call streams to Call Recordings in real time."
+    },
+    {
       "id": "kelly-lv-stop-at-10-humans-2026-12-22-1515",
       "name": "Kelly Las Vegas Stop-at-10-Live-Humans Power Dialer — 2026-12-22",
       "agent": "Kelly",
