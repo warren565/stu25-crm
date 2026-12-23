@@ -47,6 +47,7 @@ import {
   parseCallNotes,
   recordingSource,
 } from './RecordingsView'
+import { EngagedCallsSection, countEngagedCalls } from './EngagedCallsSection'
 
 type Props = {
   /** Live campaign list from campaigns.json (falls back to the bundled seed). */
@@ -70,6 +71,10 @@ type Props = {
   calledLeads?: CalledLeadState
   /** Resubmit answered calls' leads back to the Leads list for re-calls. */
   onRecallCalls?: (calls: BaserowRow[], agent: CampaignAgent) => Promise<RecallResult>
+  /** Demo Mode (sample data, no Baserow token). */
+  demo?: boolean
+  /** Re-fetch Baserow (Call Recordings + Las Vegas Leads) for the 45s+ Conversations live view. */
+  onRefresh?: () => void
 }
 
 export type RecallResult = {
@@ -1462,7 +1467,12 @@ export function CampaignsView({
   leads = [],
   calledLeads = EMPTY_CALLED_LEADS,
   onRecallCalls,
+  demo = false,
+  onRefresh,
 }: Props) {
+  // Campaigns sub-navigation: Overview (campaign list) | 45s+ Conversations.
+  const [subView, setSubView] = useState<'overview' | 'engaged'>('overview')
+  const engagedCount = useMemo(() => countEngagedCalls(recordings, leads, true), [recordings, leads])
   const [state, setState] = useState<CampaignsLocalState>(readCampaignsState)
   const [tags, setTags] = useState<CallTags>(readCallTags)
   const [creating, setCreating] = useState(false)
@@ -1651,6 +1661,60 @@ export function CampaignsView({
         </button>
       </div>
 
+      <div
+        className="flex w-full gap-1 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-1 sm:w-auto sm:inline-flex"
+        role="tablist"
+        aria-label="Campaigns sections"
+        data-testid="campaigns-subnav"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subView === 'overview'}
+          onClick={() => setSubView('overview')}
+          data-testid="campaigns-subnav-overview"
+          className={
+            'min-h-11 flex-1 rounded-xl px-4 text-sm font-semibold sm:flex-none ' +
+            (subView === 'overview' ? 'bg-emerald-500 text-zinc-950' : 'text-zinc-300 hover:bg-zinc-800')
+          }
+        >
+          Overview / Campaigns
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subView === 'engaged'}
+          onClick={() => setSubView('engaged')}
+          data-testid="campaigns-subnav-engaged"
+          className={
+            'inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold sm:flex-none ' +
+            (subView === 'engaged' ? 'bg-emerald-500 text-zinc-950' : 'text-zinc-300 hover:bg-zinc-800')
+          }
+        >
+          45s+ Conversations
+          <span
+            data-testid="engaged-badge-count"
+            className={
+              'inline-flex min-w-6 items-center justify-center rounded-full px-1.5 text-xs font-bold ' +
+              (subView === 'engaged' ? 'bg-zinc-950/20 text-zinc-950' : 'bg-emerald-500/20 text-emerald-200')
+            }
+          >
+            {engagedCount}
+          </span>
+        </button>
+      </div>
+
+      {subView === 'engaged' ? (
+        <EngagedCallsSection
+          recordings={recordings}
+          leads={leads}
+          excludeTest
+          demo={demo}
+          lastUpdated={lastUpdated}
+          onRefresh={onRefresh}
+        />
+      ) : (
+      <>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         <Kpi label="Total Campaigns" value={kpis.total} />
         <Kpi label="Outbound Calls Recorded" value={kpis.calls} />
@@ -1939,6 +2003,8 @@ export function CampaignsView({
           onSave={(v) => editCampaign(editing, v)}
         />
       ) : null}
+      </>
+      )}
     </section>
   )
 }

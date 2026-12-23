@@ -1826,6 +1826,10 @@ export default function App() {
             onRecallCalls={(calls, agent) => resubmitCallsForRecall(calls, agent)}
             businessOverrides={businessOverrides}
             onEditBusiness={(table, row, business) => void editBusiness(table, row, business)}
+            demo={demo}
+            onRefresh={() => {
+              if (token && !demo) void loadLive(token, true)
+            }}
           />
         ) : null}
       </main>

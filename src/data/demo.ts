@@ -12,9 +12,9 @@ export function buildDemoData(today = pacificDateKey()): CrmData {
   const lastWeek = addDays(today, -5)
 
   const leads: BaserowRow[] = [
-    ['DEMO Sample Cafe North', 'Cafe', '(555) 010-1001', 'https://example.com/sample-cafe', '@demo_sample_cafe', 'New', 'High', 'Fictional audit note for layout preview.', 'Mention their weekend patio crowd.', 'Ask who currently films their specials.'],
+    ['DEMO Sample Cafe North', 'Cafe', '(555) 010-1001', 'https://example.com/sample-cafe', '@demo_sample_cafe', 'New', 'High', 'Outdated copyright 2019 in the website footer (fictional demo audit).', 'Mention their weekend patio crowd.', 'Ask who currently films their specials.'],
     ['DEMO Desert Sample Salon', 'Salon', '(555) 010-1002', '', '@demo_desert_salon', 'Contacted', 'Medium', 'No website on this sample row.', 'Lead with before/after reel ideas.', 'Ask how they book walk-ins today.'],
-    ['DEMO Sample Auto Detail', 'Auto', '(555) 010-1003', 'sample-auto.example', '', 'Qualified', 'High', 'Website present, Instagram missing.', 'Show a 15-second bay walkthrough.', 'Ask which services they want more of.'],
+    ['DEMO Sample Auto Detail', 'Auto', '(555) 010-1003', 'sample-auto.example', '', 'Qualified', 'High', 'Broken booking page (404) and Instagram missing (fictional demo audit).', 'Show a 15-second bay walkthrough.', 'Ask which services they want more of.'],
     ['DEMO Sample Yoga Loft', 'Fitness', '(555) 010-1004', 'https://example.com/yoga-loft', '@demo_yoga_loft', 'New', 'Low', 'Sample notes only.', 'Call out class-pack storytelling.', 'Ask which class is hardest to fill.'],
     ['DEMO Sample HVAC Pros', 'Home Services', '(555) 010-1005', 'https://example.com/hvac-sample', '', 'New', 'Medium', 'Fictional home-services lead.', 'Use a same-day dispatch hook.', 'Ask how after-hours calls are handled.'],
     ['DEMO Sample Dental Studio', 'Dental', '(555) 010-1006', '', '@demo_dental_studio', 'Contacted', 'High', 'Instagram only sample.', 'Smile-makeover content angle.', 'Ask who approves marketing spend.'],
@@ -264,6 +264,69 @@ export function buildDemoData(today = pacificDateKey()): CrmData {
       Timestamp: `${today}T15:00:00Z`,
     }),
   ]
+
+  // Demo Mode samples for Campaigns -> 45s+ Conversations (fictional businesses).
+  recordings.push(
+    row(901, {
+      Call_SID: 'DEMO-45S-1',
+      Agent: 'War',
+      Direction: 'outbound',
+      Caller_Phone: '+15550101001',
+      Business_Name: 'DEMO Sample Cafe North',
+      Duration_Sec: '123',
+      Recording_URL: './demo-call-sample.wav',
+      Recorded_At: `${today}T18:12:00Z`,
+      Notes: 'outcome=live_answer; call_status=Answered; transcript: War: Hi, this is Warren — me and my wife Kelly have a family business out here in Las Vegas. | Callee: Oh hey, what is this about? | War: I noticed your website footer still says 2019. | Callee: Really? Send me the link.',
+      Category: 'Cafe',
+    }),
+    row(902, {
+      Call_SID: 'DEMO-45S-2',
+      Agent: 'Kelly',
+      Direction: 'outbound',
+      Caller_Phone: '+15550101003',
+      Business_Name: 'DEMO Sample Auto Detail',
+      Duration_Sec: '78',
+      Recording_URL: './demo-call-sample.wav',
+      Recorded_At: `${addDays(today, -1)}T19:40:00Z`,
+      Notes: 'outcome=live_answer; call_status=Answered; transcript: Kelly: This is Kelly — me and my husband Warren have a family business out here in Las Vegas. | Callee: Sure, go ahead. | Kelly: Your booking page returns a 404. | Callee: Text me the preview.',
+      Category: 'Auto',
+    }),
+    row(903, {
+      Call_SID: 'DEMO-45S-3',
+      Agent: 'Kelly',
+      Direction: 'outbound',
+      Caller_Phone: '+15550101004',
+      Business_Name: 'DEMO Sample Yoga Loft',
+      Duration_Sec: '2m 31s',
+      Recording_URL: '',
+      Recorded_At: `${addDays(today, -2)}T20:05:00Z`,
+      Notes: 'outcome=live_answer; call_status=Answered; transcript: Kelly: Hey, how is it going? | Callee: Good, who is this?',
+      Category: 'Fitness',
+    }),
+    row(904, {
+      Call_SID: 'DEMO-45S-VM',
+      Agent: 'War',
+      Direction: 'outbound',
+      Caller_Phone: '+15550101005',
+      Business_Name: 'DEMO Sample HVAC Pros',
+      Duration_Sec: '54',
+      Recording_URL: '',
+      Recorded_At: `${today}T18:30:00Z`,
+      Notes: 'outcome=vm_dropped; call_status=Voicemail',
+      Category: 'Home Services',
+    }),
+  )
+  for (const lead of leads) {
+    if (lead.Business_Name === 'DEMO Sample Cafe North') {
+      lead.email = 'hello@sample-cafe.example'
+      lead.address = '100 Sample St, Las Vegas, NV 89101'
+      lead.website_url = 'https://example.com/sample-cafe'
+    }
+    if (lead.Business_Name === 'DEMO Sample Auto Detail') {
+      lead.email = 'shop@sample-auto.example'
+      lead.address = '200 Sample Ave, Las Vegas, NV 89102'
+    }
+  }
 
   const documents: BaserowRow[] = [
     row(1, {
