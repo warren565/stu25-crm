@@ -12,6 +12,14 @@ import type { ContactMap } from '../lib/contacts'
 import { CallButton, TextButton, Card, EmptyState, SearchField, SelectField, StatusBadge, ToggleChip } from '../components/ui'
 import { isBadLead, leadPhoneKey, type BadLeadState } from '../lib/badLeads'
 import {
+  findResearch,
+  matchesLeadSearch,
+  phone10,
+  useWebsiteResearch,
+  type ResearchLead,
+} from '../lib/websiteResearch'
+import { IssueBadge, ReviewsCrossRef, WebsiteIssueBox } from '../components/LeadResearch'
+import {
   buildCalledPhoneIndex,
   buildLeadRecordingsIndex,
   leadRecordingLabel,
@@ -49,7 +57,27 @@ type Props = {
 
 export type CallFilter = 'to_call' | 'answered' | 'voicemail' | 'not_answered' | 'all'
 
-const PAGE_SIZE = 50
+const PAGE_SIZE = 25
+
+export type ResearchScope = 'all' | 'issues' | 'critical' | 'high_social'
+
+/** Synthetic Baserow-shaped row for a researched business that is not in the Baserow Leads table. */
+function researchOnlyRow(item: ResearchLead, index: number): BaserowRow {
+  return {
+    id: -(index + 1),
+    business_name: item.n,
+    phone: item.p ? '(' + item.p.slice(0, 3) + ') ' + item.p.slice(3, 6) + '-' + item.p.slice(6) : '',
+    phone_e164: item.p ? '+1' + item.p : '',
+    category: item.c ?? '',
+    website_url: item.w ?? '',
+    instagram: item.ig ?? '',
+    facebook: item.fb ?? '',
+  }
+}
+
+function isResearchOnly(row: BaserowRow): boolean {
+  return row.id < 0
+}
 
 function LeadOutcomeBadge({
   outcome,
@@ -224,12 +252,35 @@ export function LeadsView({
   onSetLeadOutcome,
   initialCallFilter,
 }: Props) {
+  // Website-issue research scope: All / Website Issues (1,150) / Critical / High Social.
+  const [scope, setScope] = useState<ResearchScope>('all')
+  const { index: research, error: researchError } = useWebsiteResearch()
+
+  // Researched website-issue businesses missing from Baserow Leads are added as research-only rows,
+  // so all 1,150 are searchable and browsable here.
+  const mergedLeads = useMemo(() => {
+    if (!research) return allLeads
+    const phones = new Set<string>()
+    for (const row of allLeads) {
+      const p = phone10(field(row, 'phone_e164', 'Phone', 'phone'))
+      if (p.length === 10) phones.add(p)
+    }
+    const extra: BaserowRow[] = []
+    research.list.forEach((item, i) => {
+      if (!item.r) return
+      const p = phone10(item.p)
+      if (p.length === 10 && phones.has(p)) return
+      extra.push(researchOnlyRow(item, i))
+    })
+    return extra.length ? [...allLeads, ...extra] : allLeads
+  }, [allLeads, research])
+  const researchFor = (row: BaserowRow): ResearchLead | null => findResearch(research, field(row, 'phone_e164', 'Phone', 'phone'), leadName(row))
   const [showBad, setShowBad] = useState(false)
   const isBad = (row: BaserowRow) => (badLeads ? isBadLead(row, badLeads) : false)
-  const badCount = allLeads.filter(isBad).length
+  const badCount = mergedLeads.filter(isBad).length
   // Default view hides Bad Leads; "Show Bad Leads" brings them back with Restore.
-  const leads = useMemo(() => (showBad ? allLeads : allLeads.filter((row) => !isBad(row))), [allLeads, badLeads, showBad])
-  const activeCount = allLeads.length - badCount
+  const leads = useMemo(() => (showBad ? mergedLeads : mergedLeads.filter((row) => !isBad(row))), [mergedLeads, badLeads, showBad])
+  const activeCount = mergedLeads.length - badCount
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('all')
   const [hasWebsite, setHasWebsite] = useState(false)
@@ -245,41 +296,75 @@ export function LeadsView({
   )
   const outcomeInfo = useMemo(() => {
     const map = new Map<number, LeadOutcomeInfo>()
-    for (const row of allLeads) map.set(row.id, leadOutcomeInfo(row, calledIndex, calledLeads))
+    for (const row of mergedLeads) map.set(row.id, leadOutcomeInfo(row, calledIndex, calledLeads))
     return map
-  }, [allLeads, calledIndex, calledLeads])
+  }, [mergedLeads, calledIndex, calledLeads])
   const outcomeOf = (row: BaserowRow): LeadOutcome => outcomeInfo.get(row.id)?.outcome ?? 'never'
   // Playable recordings for each lead (phone match, then business-name fallback), newest first.
   const recordingsByLead = useMemo(() => {
     const index = buildLeadRecordingsIndex(recordings)
-    const phones = new Set(allLeads.map(leadPhoneKey).filter(Boolean))
+    const phones = new Set(mergedLeads.map(leadPhoneKey).filter(Boolean))
     const map = new Map<number, LeadRecording[]>()
-    for (const row of allLeads) map.set(row.id, leadRecordings(row, index, phones))
+    for (const row of mergedLeads) map.set(row.id, leadRecordings(row, index, phones))
     return map
-  }, [allLeads, recordings])
+  }, [mergedLeads, recordings])
 
   const categories = useMemo(() => {
     return [...new Set(leads.map((row) => field(row, 'category', 'Category')).filter(Boolean))].sort()
   }, [leads])
 
-  // Leads matching search + business category + website/IG filters (before the Called split).
+  const researchByRow = useMemo(() => {
+    const map = new Map<number, ResearchLead | null>()
+    for (const row of leads) map.set(row.id, findResearch(research, field(row, 'phone_e164', 'Phone', 'phone'), leadName(row)))
+    return map
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leads, research])
+
+  const scopeCounts = useMemo(() => {
+    let issues = 0
+    let critical = 0
+    let highSocial = 0
+    for (const row of leads) {
+      const it = researchByRow.get(row.id)
+      if (!it?.r) continue
+      issues += 1
+      if ((it.s || '').toLowerCase() === 'critical') critical += 1
+      if ((it.at || '').toLowerCase() === 'high') highSocial += 1
+    }
+    return { all: leads.length, issues, critical, highSocial }
+  }, [leads, researchByRow])
+
+  // Leads matching research scope + search + business category + website/IG filters (before the Called split).
   const baseFiltered = useMemo(() => {
     return leads.filter((row) => {
+      const it = researchByRow.get(row.id) ?? null
+      if (scope === 'issues' && !it?.r) return false
+      if (scope === 'critical' && !(it?.r && (it.s || '').toLowerCase() === 'critical')) return false
+      if (scope === 'high_social' && !(it?.r && (it.at || '').toLowerCase() === 'high')) return false
       if (category !== 'all' && field(row, 'category', 'Category') !== category) return false
       if (hasWebsite && !rowHasWebsite(row)) return false
       if (hasIg && !hasInstagram(row)) return false
-      return matchesQuery(
-        [
-          leadName(row),
-          field(row, 'Phone', 'phone'),
-          field(row, 'category', 'Category'),
-          field(row, 'Website', 'website'),
-          field(row, 'IG_Handle', 'Instagram', 'instagram'),
-        ],
-        query,
-      )
+      if (!query.trim()) return true
+      const phones = [field(row, 'Phone', 'phone'), field(row, 'phone_e164'), it?.p ?? '']
+      const texts = [
+        field(row, 'category', 'Category'),
+        field(row, 'Website', 'website'),
+        leadWebsite(row),
+        field(row, 'IG_Handle', 'Instagram', 'instagram'),
+        it?.d ?? '',
+        it?.w ?? '',
+        it?.c ?? '',
+        it?.i ?? '',
+        it?.t ?? '',
+        it?.e ?? '',
+      ]
+      if (matchesLeadSearch(query, { name: leadName(row), phones, texts })) return true
+      // Keep the previous plain substring behaviour for anything else.
+      return matchesQuery([leadName(row), ...phones, ...texts], query)
     })
-  }, [category, hasIg, hasWebsite, leads, query])
+  }, [category, hasIg, hasWebsite, leads, query, researchByRow, scope])
+
+  const searching = query.trim().length > 0
 
   const bucketCounts = useMemo(() => {
     const c = { never: 0, answered: 0, voicemail: 0, not_answered: 0 }
@@ -289,11 +374,11 @@ export function LeadsView({
   }, [baseFiltered, outcomeInfo])
 
   const filtered = useMemo(() => {
-    if (callFilter === 'all') return baseFiltered
+    if (callFilter === 'all' || searching) return baseFiltered
     if (callFilter === 'to_call') return baseFiltered.filter((row) => outcomeOf(row) !== 'answered')
     return baseFiltered.filter((row) => outcomeOf(row) === callFilter)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [baseFiltered, callFilter, outcomeInfo])
+  }, [baseFiltered, callFilter, outcomeInfo, searching])
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const currentPage = Math.min(page, pageCount)
@@ -368,8 +453,49 @@ export function LeadsView({
           setQuery(value)
           setPage(1)
         }}
-        placeholder="Search name, phone, category, website"
+        placeholder="Search business name or phone number..."
       />
+      {searching ? (
+        <p className="-mt-2 text-xs text-zinc-500" data-testid="lead-search-hint">
+          Searching all leads (any call outcome) by business name, phone number, website, category or website issue.
+        </p>
+      ) : null}
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Website-issue research" data-testid="lead-research-chips">
+        {(
+          [
+            ['all', 'All', scopeCounts.all],
+            ['issues', 'Website Issues', scopeCounts.issues],
+            ['critical', 'Critical', scopeCounts.critical],
+            ['high_social', 'High Social', scopeCounts.highSocial],
+          ] as [ResearchScope, string, number][]
+        ).map(([key, label, count]) => (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={scope === key}
+            data-testid={'lead-scope-' + key}
+            onClick={() => {
+              setScope(key)
+              // Research scopes browse every researched business, whatever its call outcome.
+              if (key !== 'all') setCallFilter('all')
+              setPage(1)
+            }}
+            className={
+              'min-h-11 rounded-xl border px-3 text-sm font-semibold ' +
+              (scope === key
+                ? key === 'critical'
+                  ? 'border-rose-400/60 bg-rose-500/20 text-rose-100'
+                  : 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                : 'border-zinc-700 bg-zinc-900 text-zinc-300')
+            }
+          >
+            {label} ({count.toLocaleString()})
+          </button>
+        ))}
+      </div>
+      {researchError ? (
+        <p className="text-xs text-amber-300">Website-issue research could not load ({researchError}).</p>
+      ) : null}
       <SelectField
         label="Category"
         value={category}
@@ -449,6 +575,8 @@ export function LeadsView({
             const info = outcomeInfo.get(row.id)
             const outcome = info?.outcome ?? 'never'
             const outcomeDate = calledDateLabel(info?.date ?? '')
+            const item = researchByRow.get(row.id) ?? null
+            const researchOnly = isResearchOnly(row)
             return (
               <Card key={row.id}>
                 <div className="flex items-start justify-between gap-3">
@@ -477,7 +605,14 @@ export function LeadsView({
                         Bad Lead
                       </span>
                     ) : null}
-                    <LeadOutcomeBadge outcome={outcome} date={outcomeDate} agent={info?.agent ?? ''} recall={Boolean(info?.recall)} />
+                    {item?.r ? <IssueBadge item={item} /> : null}
+                    {researchOnly ? (
+                      <span className="inline-flex rounded-full border border-violet-400/50 bg-violet-500/15 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-violet-200">
+                        Research only
+                      </span>
+                    ) : (
+                      <LeadOutcomeBadge outcome={outcome} date={outcomeDate} agent={info?.agent ?? ''} recall={Boolean(info?.recall)} />
+                    )}
                     {field(row, 'Status', 'status') ? <StatusBadge value={field(row, 'Status', 'status')} /> : null}
                   </div>
                 </div>
@@ -508,8 +643,10 @@ export function LeadsView({
                     </a>
                   ) : null}
                 </div>
+                {item?.r ? <WebsiteIssueBox item={item} prominent={searching} /> : null}
+                <ReviewsCrossRef name={leadName(row)} item={item} />
                 <LeadRecordingsList recordings={recordingsByLead.get(row.id) ?? []} />
-                {onMarkBadLead || onRestoreBadLead || onSetLeadOutcome ? (
+                {!researchOnly && (onMarkBadLead || onRestoreBadLead || onSetLeadOutcome) ? (
                   <div className="mt-3 flex flex-wrap justify-end gap-2">
                     {onSetLeadOutcome ? (
                       <LeadOutcomeButtons outcome={outcome} onPick={(next) => onSetLeadOutcome(row, next)} />
@@ -640,6 +777,15 @@ export function LeadsView({
                 <dd className="whitespace-pre-wrap text-zinc-100">{field(selected, 'Notes', 'notes') || '—'}</dd>
               </div>
             </dl>
+            {(() => {
+              const item = researchFor(selected)
+              return (
+                <>
+                  {item?.r ? <WebsiteIssueBox item={item} prominent /> : null}
+                  <ReviewsCrossRef name={leadName(selected)} item={item} />
+                </>
+              )
+            })()}
             <LeadRecordingsList recordings={recordingsByLead.get(selected.id) ?? []} />
             <div className="mt-4">
               <div className="flex flex-wrap gap-2">
