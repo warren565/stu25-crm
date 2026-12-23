@@ -2,6 +2,7 @@ import { LiveIndicator } from '../components/LiveIndicator'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   CRM_FROM_NUMBER,
+  MANUAL_CRM_REPLY_NOTE,
   TEXT_STATE_EVENT,
   TEXTS_TABLE_ID,
   buildDemoTexts,
@@ -34,6 +35,7 @@ import {
   writeStarredTexts,
 } from '../lib/starredTexts'
 import { TestBadge } from '../components/ui'
+import { isCampaignSmsRow, isThreadOptedOut, isThreadPaused } from '../lib/autoReplies'
 import {
   contactBusinessCleared,
   normalizePhone as contactPhoneKey,
@@ -860,7 +862,7 @@ export function TextsView({
       sentAt: new Date().toISOString(),
       status: demo ? 'sent' : 'outbox_pending',
       source: 'crm_outbox',
-      notes: 'Queued from Stu 25 CRM',
+      notes: MANUAL_CRM_REPLY_NOTE,
       media: [],
     }
     setLocalOut((prev) => [...prev, optimistic])
@@ -897,6 +899,12 @@ export function TextsView({
 
   const searchClass =
     'min-h-11 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-base text-zinc-100 outline-none ring-emerald-400/40 placeholder:text-zinc-500 focus:ring-2 sm:text-sm'
+
+  const openAutoState: 'active' | 'paused' | 'opted_out' | null = (() => {
+    if (!open || !open.messages.some((m) => isCampaignSmsRow(m))) return null
+    if (isThreadOptedOut(open.messages)) return 'opted_out'
+    return isThreadPaused(open.messages) ? 'paused' : 'active'
+  })()
 
   if (newOpen) {
     return (
@@ -1037,6 +1045,22 @@ export function TextsView({
           )}
         </div>
 
+        {/* WAR-119: manual reply is always available, even while Auto-Replying is on. */}
+        {openAutoState ? (
+          <p
+            data-testid="texts-auto-reply-note"
+            className={
+              'px-1 text-[11px] ' +
+              (openAutoState === 'opted_out' ? 'text-amber-200/90' : 'text-zinc-400')
+            }
+          >
+            {openAutoState === 'opted_out'
+              ? 'This lead opted out with STOP. Auto-replies will not text them; only send a manual reply if they asked to be contacted again.'
+              : openAutoState === 'active'
+                ? 'Auto-Replying is on for this thread. You can still reply manually below — auto-replies stay on unless you click Stop Auto-Replies.'
+                : 'Auto-replies are stopped for this thread. You can reply manually below.'}
+          </p>
+        ) : null}
         <ReplyBar
           phone={open.phone}
           disabled={false}

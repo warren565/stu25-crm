@@ -9,7 +9,7 @@ import { HEARD_CALLS_EVENT, readHeardCalls, setCallHeard, writeHeardCalls } from
 import { BadLeadButton } from '../components/BadLeadButton'
 import { CallButton, TextButton, Card, EmptyState, SearchField, SelectField, StatusBadge, TestBadge, TestExcludedNote } from '../components/ui'
 import { AutoRepliesPanel } from '../components/AutoRepliesPanel'
-import { buildAutoReplyThreads } from '../lib/autoReplies'
+import { buildAutoReplyThreads, type AutoReplyThread } from '../lib/autoReplies'
 import type { TextItem } from '../lib/texts'
 
 type Props = {
@@ -30,6 +30,8 @@ type Props = {
   textMessages?: TextItem[]
   /** Live Baserow PATCH handler for Stop / Resume Auto-Replies. */
   onSetAutoReplyPaused?: (row: TextItem, paused: boolean) => Promise<void>
+  /** WAR-119: queue a manual text reply from Calls -> Auto Replies. */
+  onSendManualReply?: (thread: AutoReplyThread, body: string) => Promise<boolean>
   onRefresh?: () => void
   demo?: boolean
 }
@@ -368,6 +370,7 @@ export function RecordingsView({
   onRestoreBadLeadCall,
   textMessages = [],
   onSetAutoReplyPaused,
+  onSendManualReply,
   onRefresh,
   demo = false,
 }: Props) {
@@ -504,6 +507,7 @@ export function RecordingsView({
         <AutoRepliesPanel
           threads={autoReplyThreads}
           onSetPaused={onSetAutoReplyPaused}
+          onSendManual={onSendManualReply}
           onRefresh={onRefresh}
           demo={demo}
         />

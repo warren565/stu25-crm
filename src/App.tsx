@@ -27,8 +27,8 @@ import {
 } from './lib/emails'
 import { CONTACTS_EVENT as CONTACTS_EVENT_FOR_EMAIL } from './lib/contacts'
 import { OPEN_TEXT_EVENT, type TextTarget } from './lib/textCompose'
-import { TEXTS_TABLE_ID, TEXT_STATE_EVENT, buildDemoTexts, countUnreadTexts, fetchTexts, patchTextNotes, readTextState, type TextItem } from './lib/texts'
-import { upsertAutoReplyPausedNote } from './lib/autoReplies'
+import { MANUAL_CRM_REPLY_NOTE, createOutboundText, newCrmMessageId, TEXTS_TABLE_ID, TEXT_STATE_EVENT, buildDemoTexts, countUnreadTexts, fetchTexts, patchTextNotes, readTextState, type TextItem } from './lib/texts'
+import { upsertAutoReplyPausedNote, type AutoReplyThread } from './lib/autoReplies'
 import { stripMediaMarkers } from './lib/textMedia'
 import { buildDemoData } from './data/demo'
 
@@ -1491,6 +1491,60 @@ export default function App() {
     }
   }
 
+  const manualLocalId = useRef(-1000000)
+
+  /**
+   * WAR-119: manual reply typed in Calls -> Auto Replies. Queues an outbound row in Baserow Text Messages
+   * (Status Outbox_Pending, Source crm_outbox) for the Google Voice (323) 559-3526 outbox sender.
+   * Never writes auto_reply_paused, so auto-replies stay on unless the user clicks Stop Auto-Replies.
+   */
+  async function sendManualAutoReply(thread: AutoReplyThread, body: string): Promise<boolean> {
+    const text = body.trim()
+    if (!text) return false
+    const messageId = newCrmMessageId()
+    const optimistic: TextItem = {
+      id: manualLocalId.current--,
+      messageId,
+      threadPhone: normalizePhone(thread.phone),
+      contactName: thread.contactName || '',
+      businessName: thread.businessName || '',
+      direction: 'outbound',
+      body: text,
+      sentAt: new Date().toISOString(),
+      status: demo ? 'sent' : 'outbox_pending',
+      source: 'crm_outbox',
+      notes: MANUAL_CRM_REPLY_NOTE,
+      rawNotes: MANUAL_CRM_REPLY_NOTE,
+      media: [],
+    }
+    setTextItems((prev) => [...prev, optimistic])
+    if (demo) return true
+    if (!token) {
+      setTextItems((prev) => prev.map((m) => (m.messageId === messageId ? { ...m, status: 'failed' } : m)))
+      throw new Error('Connect Baserow to send texts from the CRM.')
+    }
+    try {
+      const created = await createOutboundText(
+        token,
+        TEXTS_TABLE_ID,
+        {
+          threadPhone: optimistic.threadPhone,
+          contactName: optimistic.contactName,
+          businessName: optimistic.businessName,
+          body: text,
+        },
+        messageId,
+      )
+      setTextItems((prev) => prev.map((m) => (m.messageId === messageId ? { ...created, messageId } : m)))
+      queuedAt.current = Date.now()
+      setOutboxBump((v) => v + 1)
+      return true
+    } catch (e) {
+      setTextItems((prev) => prev.map((m) => (m.messageId === messageId ? { ...m, status: 'failed' } : m)))
+      throw e instanceof Error ? e : new Error('Could not queue this text.')
+    }
+  }
+
   const textsUnread = useMemo(() => {
     void textVersion
     return countUnreadTexts(textItems, readTextState())
@@ -1821,6 +1875,7 @@ export default function App() {
             onEditBusiness={(table, row, business) => void editBusiness(table, row, business)}
             textMessages={textItems}
             onSetAutoReplyPaused={setAutoReplyPaused}
+            onSendManualReply={sendManualAutoReply}
             onRefresh={() => {
               if (token && !demo) {
                 setLoading(true)

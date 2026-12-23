@@ -262,6 +262,9 @@ export function formatBubbleTime(iso: string): string {
  * ---------------------------------------------------------------------------------------- */
 
 export const CRM_FROM_NUMBER = '(323) 559-3526'
+/** WAR-119: marks a human-typed CRM reply. Never contains auto_reply_paused, so auto-replies stay as they are. */
+export const MANUAL_CRM_REPLY_NOTE =
+  'manual_crm_reply=true; Queued manually from Stu 25 CRM for Google Voice (323) 559-3526'
 
 export type OutboundTextInput = {
   threadPhone: string
@@ -292,7 +295,7 @@ export async function createOutboundText(
     Sent_At: new Date().toISOString(),
     Status: 'Outbox_Pending',
     Source: 'crm_outbox',
-    Notes: 'Queued from Stu 25 CRM',
+    Notes: MANUAL_CRM_REPLY_NOTE,
   }
   const response = await fetch(BASEROW_ORIGIN + '/api/database/rows/table/' + tableId + '/?user_field_names=true', {
     method: 'POST',

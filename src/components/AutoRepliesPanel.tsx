@@ -9,12 +9,15 @@ import {
 } from '../lib/autoReplies'
 import { formatPhone, sendBadge, type TextItem } from '../lib/texts'
 import { SearchField } from './ui'
+import { ManualReplyComposer } from './ManualReplyComposer'
 
 type Props = {
   threads: AutoReplyThread[]
   onSetPaused?: (row: TextItem, paused: boolean) => Promise<void>
   onRefresh?: () => void
   demo?: boolean
+  /** WAR-119: queue a manual text reply in this thread (never pauses auto-replies). */
+  onSendManual?: (thread: AutoReplyThread, body: string) => Promise<boolean>
 }
 
 type FilterMode = 'all' | 'active' | 'paused' | 'Kelly' | 'War'
@@ -73,7 +76,7 @@ function deliveryLabel(msg: TextItem): { label: string; tone: 'pending' | 'sent'
   return sendBadge(msg)
 }
 
-export function AutoRepliesPanel({ threads, onSetPaused, onRefresh, demo = false }: Props) {
+export function AutoRepliesPanel({ threads, onSetPaused, onRefresh, demo = false, onSendManual }: Props) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<FilterMode>('all')
   // null means no explicit mobile selection (desktop falls back to first visible thread)
@@ -422,6 +425,16 @@ export function AutoRepliesPanel({ threads, onSetPaused, onRefresh, demo = false
                   )
                 })}
               </div>
+
+              {/* WAR-119: always-available manual reply composer (stays enabled while Auto-Replying) */}
+              <ManualReplyComposer
+                phone={activeThread.phone}
+                threadKey={activeThread.phone}
+                status={activeThread.status}
+                optedOut={activeThread.optedOut}
+                demo={demo}
+                onSend={onSendManual ? (body) => onSendManual(activeThread, body) : undefined}
+              />
             </div>
           ) : null}
         </div>
