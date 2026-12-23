@@ -100,14 +100,17 @@ export function normalizeCampaign(raw: Partial<Campaign> & Record<string, unknow
   }
 }
 
-const VM_DROPPED_RE = /\bvm_dropped\b/i
-const VM_COMPANION_RE = /\b(?:outcome\s*=\s*vm_drop(?:ped|_completed)?|vm_agent\s*=)\b/i
+const VM_DROPPED_RE = /\b(?:vm_dropped|voicemail_dropped|voicemail_drop_delivered|outcome\s*=\s*vm_drop(?:ped|_completed)?|voicemail\s+dropped|vm\s+drop(?:ped)?)\b/i
+const VM_DROPPED_FALSE_RE = /\b(?:vm_dropped|voicemail_dropped)\s*=\s*false\b/i
+const SUMMARY_VM_DROPS_RE = /\b(\d+)\s+(?:voicemail|vm)\s+drops?\b/i
+const VM_COMPANION_RE = /\b(?:outcome\s*=\s*vm_drop(?:_completed)?|vm_agent\s*=)\b/i
 const TWILIO_REC_RE = /\btwilio_recording\s*=\s*(RE[a-zA-Z0-9]+)/i
 const DRIVE_URL_RE = /^https?:\/\/(?:drive\.google\.com|docs\.google\.com)\//i
 
 /** True when a Baserow 1398839 row is a companion vm_drop.py call (not a primary campaign lead dial). */
 export function isVmDropCompanionRow(row: BaserowRow): boolean {
   const notes = field(row, 'Summary', 'summary', 'Notes', 'notes')
+  if (/\bbridge\s*=/i.test(notes)) return false
   return VM_COMPANION_RE.test(notes)
 }
 
@@ -123,18 +126,36 @@ export function hasDriveRecordingUrl(row: BaserowRow): boolean {
   return DRIVE_URL_RE.test(url)
 }
 
-/** True when a Call Recordings row was a completed voicemail drop (Notes contain vm_dropped / vm_dropped=true). */
+/** True when a Call Recordings row was a completed voicemail drop (Notes/Status/Outcome contain vm_dropped / voicemail_drop_delivered / VM Drop). */
 export function isVmDroppedCall(row: BaserowRow): boolean {
-  const notes = field(row, 'Summary', 'summary', 'Notes', 'notes')
-  if (/vm_dropped\s*=\s*false/i.test(notes)) return false
-  return VM_DROPPED_RE.test(notes)
+  const text = [
+    field(row, 'Summary', 'summary'),
+    field(row, 'Notes', 'notes'),
+    field(row, 'Status', 'status'),
+    field(row, 'Outcome', 'outcome', 'Call_Outcome'),
+  ].join(' ; ')
+  if (VM_DROPPED_FALSE_RE.test(text)) return false
+  return VM_DROPPED_RE.test(text)
 }
 
-/** Number of dropped voicemails for a campaign: max(campaign.vmDroppedCount, call rows tagged vm_dropped). */
-export function campaignVmDroppedCount(campaign: { vmDroppedCount?: number; vmDroppedAt?: string; calls: BaserowRow[] }): number {
+/** Number of dropped voicemails for a campaign: live Baserow call rows tagged as VM drop, with fallback to campaign.vmDroppedCount or summary text. */
+export function campaignVmDroppedCount(campaign: {
+  vmDroppedCount?: number
+  vmDroppedAt?: string
+  summary?: string
+  calls: BaserowRow[]
+}): number {
   const fromRows = campaign.calls.filter(isVmDroppedCall).length
-  const fromCampaign = Number(campaign.vmDroppedCount) > 0 ? Math.floor(Number(campaign.vmDroppedCount)) : campaign.vmDroppedAt ? 1 : 0
-  return Math.max(fromRows, fromCampaign)
+  const fromCampaign =
+    Number(campaign.vmDroppedCount) > 0
+      ? Math.floor(Number(campaign.vmDroppedCount))
+      : campaign.vmDroppedAt
+        ? 1
+        : 0
+  const sm = campaign.summary ? SUMMARY_VM_DROPS_RE.exec(campaign.summary) : null
+  const fromSummary = sm ? Math.floor(Number(sm[1])) : 0
+  if (fromRows > 0) return Math.max(fromRows, fromCampaign)
+  return Math.max(fromCampaign, fromSummary)
 }
 
 export function readCampaignsState(): CampaignsLocalState {

@@ -184,10 +184,25 @@ function CampaignStatusPill({ status }: { status: CampaignStatus }) {
   )
 }
 
-function Kpi({ label, value }: { label: string; value: number | string }) {
+function Kpi({
+  label,
+  value,
+  tone,
+  valueTone,
+  testId,
+}: {
+  label: string
+  value: number | string
+  tone?: string
+  valueTone?: string
+  testId?: string
+}) {
   return (
-    <div className="rounded-2xl border border-zinc-800 bg-zinc-900 px-3 py-3">
-      <p className="text-2xl font-bold text-white">{value}</p>
+    <div
+      data-testid={testId}
+      className={'rounded-2xl border px-3 py-3 ' + (tone ?? 'border-zinc-800 bg-zinc-900')}
+    >
+      <p className={'text-2xl font-bold tabular-nums ' + (valueTone ?? 'text-white')}>{value}</p>
       <p className="mt-0.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">{label}</p>
     </div>
   )
@@ -458,7 +473,7 @@ function VmDroppedBadge({ count, scope }: { count: number; scope: 'campaign' | '
       className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-fuchsia-300/80 bg-fuchsia-500/25 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-fuchsia-100 shadow-[0_0_10px_rgba(217,70,239,0.35)]"
     >
       <span aria-hidden="true">📼</span>
-      VM - dropped{scope === 'campaign' && count > 1 ? ' (' + count + ')' : ''}
+      {scope === 'campaign' ? count + ' VM Drop' + (count === 1 ? '' : 's') : 'VM Dropped'}
     </span>
   )
 }
@@ -1203,18 +1218,19 @@ function CampaignCard({
           businessOverrides={businessOverrides}
         />
 
-        <div className="mt-3 grid grid-cols-3 gap-2" data-testid="campaign-outcome-counts">
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="campaign-outcome-counts">
           <HeaderCount label="Answered" value={counts.answered} tone="border-emerald-500/30 bg-emerald-500/10 text-emerald-200" />
+          <HeaderCount label="VM Drops" value={vmDropped} tone="border-fuchsia-400/40 bg-fuchsia-500/15 text-fuchsia-200" />
           <HeaderCount label="Voicemail" value={counts.voicemail} tone="border-amber-400/30 bg-amber-400/10 text-amber-200" />
           <HeaderCount label="Not Answered" value={counts.not_answered} tone="border-slate-400/30 bg-slate-500/15 text-slate-200" />
-          </div>
+        </div>
           <p className="mt-1.5 text-xs text-zinc-400" data-testid="campaign-outcome-line">
             {isPending ? (
               <span className="font-semibold text-amber-200" data-testid="campaign-pending-progress">
                 {campaign.callsMade} / {campaign.targetCalls || campaign.callsMade} calls ·{' '}
               </span>
             ) : null}
-            {counts.all} call{counts.all === 1 ? '' : 's'} · {counts.answered} Answered · {counts.voicemail} Voicemail ·{' '}
+            {counts.all} call{counts.all === 1 ? '' : 's'} · {counts.answered} Answered · {vmDropped} VM Drop{vmDropped === 1 ? '' : 's'} · {counts.voicemail} Voicemail ·{' '}
             {counts.not_answered} Not Answered
             {counts.prospects + counts.interested > 0 ? ' · ' + counts.prospects + ' prospects · ' + counts.interested + ' interested' : ''}
           </p>
@@ -1242,8 +1258,9 @@ function CampaignCard({
 
       {open ? (
         <>
-          <div className="mt-3 grid grid-cols-4 gap-2">
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
             <Metric label="Calls / Target" value={campaign.callsMade + ' / ' + target} />
+            <Metric label="VM Drops" value={vmDropped} />
             <Metric label="Playable" value={campaign.playable} />
             <Metric label="Leads" value={campaign.leads} />
             <Metric label="Bookings" value={campaign.bookings} />
@@ -1279,7 +1296,7 @@ function CampaignCard({
         className="mt-3 flex min-h-11 w-full items-center justify-between rounded-xl border border-zinc-700 bg-zinc-900 px-3 text-sm font-semibold text-zinc-200"
       >
         <span>
-          {open ? 'Minimize' : 'Maximize'} · {open ? 'hide' : 'show'} calls · {counts.answered} answered · {counts.voicemail} voicemail · {counts.not_answered} not answered
+          {open ? 'Minimize' : 'Maximize'} · {open ? 'hide' : 'show'} calls · {counts.answered} answered · {vmDropped} VM drops · {counts.voicemail} voicemail · {counts.not_answered} not answered
           {campaign.testCalls > 0 ? ' (' + campaign.testCalls + ' test)' : ''}
         </span>
         <span aria-hidden="true">{open ? '\u25b2' : '\u25bc'}</span>
@@ -1615,6 +1632,11 @@ export function CampaignsView({
   const kpis = {
     total: campaigns.length,
     calls: outbound.length,
+    liveHumans: outbound.filter((row) => classifyCallOutcome(row) === 'answered').length,
+    vmDrops: Math.max(
+      outbound.filter(isVmDroppedCall).length,
+      campaigns.reduce((sum, c) => sum + campaignVmDroppedCount(c), 0),
+    ),
     leadsBookings: campaigns.reduce((sum, c) => sum + c.leads + c.bookings, 0),
     playable: outbound.filter((row) => /^https?:\/\//i.test(field(row, 'Recording_URL', 'recording_url').trim())).length,
   }
@@ -1734,11 +1756,25 @@ export function CampaignsView({
         />
       ) : (
       <>
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-        <Kpi label="Total Campaigns" value={kpis.total} />
-        <Kpi label="Outbound Calls Recorded" value={kpis.calls} />
-        <Kpi label="Leads / Bookings Generated" value={kpis.leadsBookings} />
-        <Kpi label="Playable Outbound Recordings" value={kpis.playable} />
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6" data-testid="campaigns-kpi-strip">
+        <Kpi label="Total Campaigns" value={kpis.total} testId="kpi-total-campaigns" />
+        <Kpi label="Outbound Calls" value={kpis.calls} testId="kpi-outbound-calls" />
+        <Kpi
+          label="Live Humans"
+          value={kpis.liveHumans}
+          tone="border-emerald-500/35 bg-emerald-500/10"
+          valueTone="text-emerald-200"
+          testId="kpi-live-humans"
+        />
+        <Kpi
+          label="VM Drops"
+          value={kpis.vmDrops}
+          tone="border-fuchsia-400/45 bg-fuchsia-500/15"
+          valueTone="text-fuchsia-200"
+          testId="kpi-vm-drops"
+        />
+        <Kpi label="Leads / Bookings" value={kpis.leadsBookings} testId="kpi-leads-bookings" />
+        <Kpi label="Playable Audio" value={kpis.playable} testId="kpi-playable-audio" />
       </div>
       <div
         className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-2"
