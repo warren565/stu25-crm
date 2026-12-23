@@ -31,6 +31,18 @@ import {
   type GeminiUsage,
 } from '../lib/geminiBurn'
 import type { BaserowRow } from '../types'
+import {
+  PersonalBillModal,
+  PersonalExpenses,
+  newPersonalId,
+  personalFromDraft,
+  usePersonalBills,
+  type ExpenseSection,
+  type PersonalBillDraft,
+} from './PersonalExpenses'
+import { formatSheetMoney, sumPersonal } from '../lib/personalBills'
+
+type SectionFilter = 'all' | ExpenseSection
 
 type Filter = 'all' | BillCategory
 
@@ -91,7 +103,18 @@ function GeminiBurnPanel({ usage }: { usage: GeminiUsage }) {
   )
 }
 
-function BillCard({ item, onEdit, geminiUsage }: { item: MergedBill; onEdit: () => void; geminiUsage?: GeminiUsage }) {
+function BillCard({
+  item,
+  onEdit,
+  onDelete,
+  geminiUsage,
+}: {
+  item: MergedBill
+  onEdit: () => void
+  onDelete?: () => void
+  geminiUsage?: GeminiUsage
+}) {
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const dateText = formatBillDate(item)
   const showAmount = item.amount != null || item.kind === 'bill' || item.kind === 'balance' || item.kind === 'prepaid'
   return (
@@ -151,13 +174,40 @@ function BillCard({ item, onEdit, geminiUsage }: { item: MergedBill; onEdit: () 
       {item.notes ? <p className="mt-1 text-xs leading-relaxed text-zinc-400">{item.notes}</p> : null}
       {item.checkedLabel ? <p className="mt-1 text-[11px] text-zinc-500">Checked {item.checkedLabel}</p> : null}
 
-      <button
-        type="button"
-        onClick={onEdit}
-        className="absolute bottom-3 right-3 inline-flex min-h-10 items-center rounded-xl border border-zinc-600 bg-zinc-800 px-4 text-sm font-semibold text-zinc-100"
-      >
-        Edit
-      </button>
+      <div className="absolute bottom-3 right-3 flex items-center gap-2">
+        {onDelete ? (
+          confirmDelete ? (
+            <span className="inline-flex items-center gap-1">
+              <span className="text-xs text-rose-300">Delete?</span>
+              <button type="button" onClick={onDelete} className="inline-flex min-h-10 items-center rounded-xl bg-rose-500 px-3 text-sm font-semibold text-white">
+                Yes
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(false)}
+                className="inline-flex min-h-10 items-center rounded-xl border border-zinc-600 px-3 text-sm font-semibold text-zinc-200"
+              >
+                No
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(true)}
+              className="inline-flex min-h-10 items-center rounded-xl border border-rose-500/50 px-3 text-sm font-semibold text-rose-300"
+            >
+              Delete
+            </button>
+          )
+        ) : null}
+        <button
+          type="button"
+          onClick={onEdit}
+          className="inline-flex min-h-10 items-center rounded-xl border border-zinc-600 bg-zinc-800 px-4 text-sm font-semibold text-zinc-100"
+        >
+          Edit
+        </button>
+      </div>
     </article>
   )
 }
@@ -308,6 +358,9 @@ export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
   const [filter, setFilter] = useState<Filter>('all')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
+  const [section, setSection] = useState<SectionFilter>('all')
+  const [addingPersonal, setAddingPersonal] = useState(false)
+  const personal = usePersonalBills()
 
   function save(next: BillsLocalState) {
     setState(next)
@@ -340,6 +393,12 @@ export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
   )
   const hasRecordings = recordings.length > 0
 
+  const personalTotal = sumPersonal(personal.state.items)
+  const businessMonthlyTotal = items.reduce((sum, i) => {
+    if (i.monthly != null) return sum + i.monthly
+    if (i.custom && i.amount != null && i.amount > 0) return sum + i.amount
+    return sum
+  }, 0)
   const knownMonthly = items.filter((i) => i.category === 'tools' && i.amount != null && i.amount > 0)
   const knownMonthlyTotal = knownMonthly.reduce((sum, i) => sum + (i.amount ?? 0), 0)
   const unknownBills = items.filter((i) => i.category === 'tools' && i.amount == null).length
@@ -414,6 +473,28 @@ export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
     setAdding(false)
   }
 
+  function addBusinessFromDraft(d: PersonalBillDraft) {
+    const amount = parseAmount(d.amount)
+    const item: BillItem = {
+      id: 'custom-' + Date.now().toString(36),
+      name: d.name.trim() || 'New bill',
+      category: 'tools',
+      kind: 'bill',
+      plan: d.category.trim(),
+      amount,
+      amountLabel: 'Amount',
+      currency: 'USD',
+      dateLabel: 'Due',
+      date: '',
+      dateText: d.due.trim() || undefined,
+      status: d.paid ? 'PAID' : '',
+      notes: d.notes.trim(),
+      custom: true,
+      monthly: amount,
+    }
+    save({ ...state, added: [...state.added, item] })
+  }
+
   function removeItem(id: string) {
     if (state.added.some((a) => a.id === id)) {
       save({ ...state, added: state.added.filter((a) => a.id !== id) })
@@ -439,18 +520,65 @@ export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
     <section className="space-y-5">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-xl font-semibold text-white">Bills &amp; Budget</h2>
+          <h2 className="text-xl font-semibold text-white">Bills</h2>
           <p className="text-sm text-zinc-400">Synced snapshot {BILLS_SNAPSHOT.syncedLabel} · Pacific Time</p>
         </div>
         <button
           type="button"
-          onClick={() => setAdding(true)}
+          onClick={() => setAddingPersonal(true)}
           className="inline-flex min-h-11 shrink-0 items-center rounded-xl bg-amber-400 px-3 text-sm font-semibold text-zinc-950"
         >
           + Add Bill
         </button>
       </div>
 
+      <div className="grid grid-cols-3 gap-2 md:gap-3" data-testid="bills-summary">
+        <SummaryTile label="Personal Monthly Total" value={formatSheetMoney(personalTotal)} sub={personal.state.items.length + ' personal bills'} />
+        <SummaryTile label="Business Monthly Total" value={formatSheetMoney(businessMonthlyTotal)} sub="Known recurring Stu 25 costs" />
+        <SummaryTile label="Combined Total" value={formatSheetMoney(personalTotal + businessMonthlyTotal)} sub="Personal + Business per month" tone="amber" />
+      </div>
+
+      <div className="flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Expense sections">
+        {(
+          [
+            { id: 'all', label: 'All' },
+            { id: 'personal', label: 'Personal Expenses' },
+            { id: 'business', label: 'Business Expenses' },
+          ] as { id: SectionFilter; label: string }[]
+        ).map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            role="tab"
+            aria-selected={section === s.id}
+            onClick={() => setSection(s.id)}
+            className={
+              'min-h-11 shrink-0 rounded-xl border px-4 text-sm font-bold ' +
+              (section === s.id ? 'border-[#9999ff] bg-[#9999ff] text-black' : 'border-zinc-700 bg-zinc-900 text-zinc-300')
+            }
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
+
+      {section !== 'business' ? <PersonalExpenses state={personal.state} save={personal.save} onAdd={() => setAddingPersonal(true)} /> : null}
+
+      {section !== 'personal' ? (
+      <div className="space-y-5 border-t border-zinc-800 pt-5" data-testid="business-expenses">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-lg font-semibold text-white">Business Expenses</h3>
+          <p className="text-sm text-zinc-400">Stu 25 · Bills &amp; Budget · Synced snapshot {BILLS_SNAPSHOT.syncedLabel} · Pacific Time</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setAdding(true)}
+          className="inline-flex min-h-10 items-center rounded-xl border border-amber-400/60 px-3 text-sm font-semibold text-amber-200"
+        >
+          + Add Business Bill
+        </button>
+      </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <SummaryTile
           label="Twilio balance"
@@ -521,6 +649,7 @@ export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
                   key={item.id}
                   item={item}
                   onEdit={() => setEditingId(item.id)}
+                  onDelete={() => removeItem(item.id)}
                   geminiUsage={item.id === 'gemini' && hasRecordings ? geminiUsage : undefined}
                 />
               ))}
@@ -549,6 +678,9 @@ export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
         </p>
       </div>
 
+      </div>
+      ) : null}
+
       {editing ? (
         <EditSheet
           item={editing}
@@ -559,6 +691,31 @@ export function BillsView({ recordings = [] }: { recordings?: BaserowRow[] }) {
         />
       ) : null}
       {adding ? <EditSheet item={newItem} isNew onSave={addBill} onClose={() => setAdding(false)} /> : null}
+      {addingPersonal ? (
+        <PersonalBillModal
+          mode="add"
+          allowScope
+          initial={{
+            scope: section === 'business' ? 'business' : 'personal',
+            name: '',
+            due: '',
+            amount: '',
+            paid: false,
+            group: 'd',
+            category: '',
+            notes: '',
+          }}
+          onClose={() => setAddingPersonal(false)}
+          onSave={(d: PersonalBillDraft) => {
+            if (d.scope === 'personal') {
+              personal.save({ ...personal.state, items: [...personal.state.items, personalFromDraft(d, newPersonalId())] })
+            } else {
+              addBusinessFromDraft(d)
+            }
+            setAddingPersonal(false)
+          }}
+        />
+      ) : null}
     </section>
   )
 }

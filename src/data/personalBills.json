@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "title": "TRUST BILLS / per month",
+  "periodLabel": "november 28th",
+  "monthlyTarget": 4000,
+  "items": [
+    {
+      "id": "pb-tesla-fsd",
+      "name": "TESLA FSD + INTERNET",
+      "due": "28th",
+      "amount": 109,
+      "paid": false,
+      "group": "a"
+    },
+    {
+      "id": "pb-tmobile",
+      "name": "T-Mobile Phone Bill 1 Line + INTERNET",
+      "due": "28th",
+      "amount": 110,
+      "paid": false,
+      "group": "a"
+    },
+    {
+      "id": "pb-tesla-note",
+      "name": "TESLA NOTE",
+      "due": "28th",
+      "amount": 708,
+      "paid": false,
+      "group": "a"
+    },
+    {
+      "id": "pb-tesla-insurance",
+      "name": "CENTRAL TESLA INSURANCE",
+      "due": "28th",
+      "amount": 360,
+      "paid": false,
+      "group": "a"
+    },
+    {
+      "id": "pb-gas-apartment",
+      "name": "GAS BILL FOR APARTMENT",
+      "due": "8th",
+      "amount": 50,
+      "paid": false,
+      "group": "b"
+    },
+    {
+      "id": "pb-electric-apartment",
+      "name": "ELECTRIC BILL FOR APARTMENT",
+      "due": "8th",
+      "amount": 250,
+      "paid": false,
+      "group": "b"
+    },
+    {
+      "id": "pb-buik-note",
+      "name": "BUIK NOTE",
+      "due": "28th",
+      "amount": 264,
+      "paid": false,
+      "group": "b"
+    },
+    {
+      "id": "pb-tesla-electric",
+      "name": "TESLA ELECTRIC",
+      "due": "28th",
+      "amount": 75,
+      "paid": false,
+      "group": "b"
+    },
+    {
+      "id": "pb-petty-cash",
+      "name": "PETTY CASH",
+      "due": "28th",
+      "amount": 800,
+      "paid": false,
+      "group": "c"
+    },
+    {
+      "id": "pb-zyla-needs",
+      "name": "ZYLA NEEDS",
+      "due": "28th",
+      "amount": 400,
+      "paid": false,
+      "group": "c"
+    }
+  ]
+}
