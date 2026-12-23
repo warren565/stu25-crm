@@ -64,18 +64,62 @@ export function formatLongDate(isoDate: string): string {
   }).format(utc)
 }
 
+const ZONED_RE = /(Z|[+-]\d{2}:?\d{2})$/i
+
+/** Scheduled_At fallback: live Baserow bookings store the appointment as an ISO datetime. */
+function scheduledAt(row: BaserowRow): string {
+  return field(row, 'Scheduled_At', 'scheduled_at').trim()
+}
+
+function pacificTimeLabel(date: Date): string {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: PACIFIC_TZ,
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(date)
+}
+
+function clockLabel(hour: number, minute: number): string {
+  const suffix = hour >= 12 ? 'PM' : 'AM'
+  const h = hour % 12 || 12
+  return h + ':' + String(minute).padStart(2, '0') + ' ' + suffix
+}
+
 export function bookingDateKey(row: BaserowRow): string {
   const raw = field(row, 'Date', 'date', 'Appointment_Date')
-  if (!raw) return ''
-  const iso = raw.match(/^(\d{4}-\d{2}-\d{2})/)
+  if (raw) {
+    const iso = raw.match(/^(\d{4}-\d{2}-\d{2})/)
+    if (iso && !(raw.includes('T') && ZONED_RE.test(raw.trim()))) return iso[1]
+    const parsed = new Date(raw)
+    if (!Number.isNaN(parsed.getTime())) return pacificDateKey(parsed)
+    return ''
+  }
+  const sched = scheduledAt(row)
+  if (!sched) return ''
+  // With an explicit offset/Z: convert to Pacific. Naive datetimes are already Pacific wall time.
+  if (ZONED_RE.test(sched)) {
+    const parsed = new Date(sched)
+    if (!Number.isNaN(parsed.getTime())) return pacificDateKey(parsed)
+  }
+  const iso = sched.match(/^(\d{4}-\d{2}-\d{2})/)
   if (iso) return iso[1]
-  const parsed = new Date(raw)
+  const parsed = new Date(sched)
   if (!Number.isNaN(parsed.getTime())) return pacificDateKey(parsed)
   return ''
 }
 
 export function bookingTimeLabel(row: BaserowRow): string {
-  return field(row, 'Time', 'time', 'Appointment_Time') || 'Time TBD'
+  const explicit = field(row, 'Time', 'time', 'Appointment_Time')
+  if (explicit) return explicit
+  const sched = scheduledAt(row)
+  if (!sched) return 'Time TBD'
+  if (ZONED_RE.test(sched)) {
+    const parsed = new Date(sched)
+    if (!Number.isNaN(parsed.getTime())) return pacificTimeLabel(parsed)
+  }
+  const clock = sched.match(/[T ](\d{1,2}):(\d{2})/)
+  if (clock) return clockLabel(Number(clock[1]), Number(clock[2]))
+  return 'Time TBD'
 }
 
 export function timeSortValue(label: string): number {
