@@ -73,7 +73,7 @@ function BubbleText({ text }: { text: string }) {
     <div className="whitespace-pre-wrap break-words text-[15px] leading-relaxed [overflow-wrap:anywhere]">
       {parts.map((p, i) =>
         /^https?:\/\//.test(p) ? (
-          <a key={i} href={p} target="_blank" rel="noreferrer" className="underline">
+          <a key={i} href={p} target="_blank" rel="noreferrer" className="underline [overflow-wrap:anywhere] break-all">
             {p}
           </a>
         ) : (
