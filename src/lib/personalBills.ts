@@ -29,6 +29,21 @@ export type PersonalBillsState = {
   items: PersonalBill[]
   monthlyTarget: number
   periodLabel: string
+  /** Editable sheet banner title (default "TRUST BILLS / per month"). */
+  title?: string
+  /** Editable column header labels. */
+  headers?: PersonalHeaders
+}
+
+export type PersonalHeaderKey = 'name' | 'due' | 'total' | 'status'
+
+export type PersonalHeaders = Record<PersonalHeaderKey, string>
+
+export const DEFAULT_HEADERS: PersonalHeaders = {
+  name: 'Home Expenses',
+  due: 'Due Date',
+  total: 'Total',
+  status: 'Status',
 }
 
 type Seed = {
@@ -50,7 +65,44 @@ export function seedPersonalBills(): PersonalBillsState {
     items: SEED.items.map((i) => ({ ...i })),
     monthlyTarget: SEED.monthlyTarget,
     periodLabel: SEED.periodLabel,
+    title: SEED.title,
+    headers: { ...DEFAULT_HEADERS },
   }
+}
+
+export function personalTitle(state: PersonalBillsState): string {
+  return typeof state.title === 'string' && state.title.trim() ? state.title : SEED.title
+}
+
+export function personalHeaders(state: PersonalBillsState): PersonalHeaders {
+  return { ...DEFAULT_HEADERS, ...(state.headers ?? {}) }
+}
+
+/**
+ * Sheet colour meaning (Warren, Dec 23 2026): Yellow rows = Personal Expenses,
+ * Cyan and Gray rows = Business Expenses. Plain white rows are counted in neither.
+ */
+export function colorBucket(group: PersonalGroup): 'personal' | 'business' | 'other' {
+  if (group === 'c') return 'personal'
+  if (group === 'a' || group === 'b') return 'business'
+  return 'other'
+}
+
+export function colorSubtotals(items: PersonalBill[]): { yellow: number; cyan: number; gray: number; business: number; other: number } {
+  const sum = (g: PersonalGroup) => sumPersonal(items.filter((i) => i.group === g))
+  const yellow = sum('c')
+  const cyan = sum('b')
+  const gray = sum('a')
+  return { yellow, cyan, gray, business: cyan + gray, other: sum('d') }
+}
+
+/** Parse a typed money cell: "$109", "109", "109.50", "$1,200". Returns null when not a number. */
+export function parseMoneyCell(value: string): number | null {
+  const cleaned = value.replace(/[$,\s]/g, '')
+  if (!cleaned) return 0
+  if (!/^-?\d*\.?\d+$/.test(cleaned)) return null
+  const n = Number(cleaned)
+  return Number.isFinite(n) ? n : null
 }
 
 const GROUPS: PersonalGroup[] = ['a', 'b', 'c', 'd']
@@ -79,7 +131,7 @@ export function readPersonalBills(): PersonalBillsState {
     const parsed = JSON.parse(raw) as Partial<PersonalBillsState>
     if (!Array.isArray(parsed.items)) return seedPersonalBills()
     const items = parsed.items.map(cleanBill).filter((b): b is PersonalBill => b != null)
-    return {
+    const next: PersonalBillsState = {
       version: 1,
       items,
       monthlyTarget:
@@ -88,6 +140,16 @@ export function readPersonalBills(): PersonalBillsState {
           : SEED.monthlyTarget,
       periodLabel: typeof parsed.periodLabel === 'string' ? parsed.periodLabel : SEED.periodLabel,
     }
+    if (typeof parsed.title === 'string') next.title = parsed.title
+    if (parsed.headers && typeof parsed.headers === 'object') {
+      const h = { ...DEFAULT_HEADERS }
+      for (const k of Object.keys(DEFAULT_HEADERS) as PersonalHeaderKey[]) {
+        const v = (parsed.headers as Record<string, unknown>)[k]
+        if (typeof v === 'string' && v.trim()) h[k] = v
+      }
+      next.headers = h
+    }
+    return next
   } catch {
     return seedPersonalBills()
   }
