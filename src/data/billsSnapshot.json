@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "syncedAt": "2026-12-23T09:39:59-08:00",
-  "syncedLabel": "Dec 23, 2026 9:39 AM PT",
+  "syncedAt": "2026-12-23T10:09:53-08:00",
+  "syncedLabel": "Dec 23, 2026 10:09 AM PT",
   "items": [
     {
       "id": "twilio",
@@ -9,17 +9,17 @@
       "category": "api",
       "kind": "balance",
       "plan": "Pay-as-you-go account balance",
-      "amount": 30.62771,
+      "amount": 29.59871,
       "amountLabel": "Live balance",
       "currency": "USD",
       "dateLabel": "",
       "date": "",
       "status": "Live from Twilio API",
-      "notes": "Balance read live from the Twilio Balance API at Dec 23, 2026 9:39 AM PT. Synced automatically every 30 min on weekdays (9 AM\u20136:30 PM PT).",
+      "notes": "Balance read live from the Twilio Balance API at Dec 23, 2026 10:09 AM PT. Synced automatically every 30 min on weekdays (9 AM\u20136:30 PM PT).",
       "source": "Twilio API Balance.json",
       "verified": true,
-      "checkedAt": "2026-12-23T09:39:59-08:00",
-      "checkedLabel": "Dec 23, 2026 9:39 AM PT"
+      "checkedAt": "2026-12-23T10:09:53-08:00",
+      "checkedLabel": "Dec 23, 2026 10:09 AM PT"
     },
     {
       "id": "gemini",
