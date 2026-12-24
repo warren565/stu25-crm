@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "syncedAt": "2026-12-23T16:41:55-08:00",
-  "syncedLabel": "Dec 23, 2026 4:41 PM PT",
+  "syncedAt": "2026-12-23T17:42:56-08:00",
+  "syncedLabel": "Dec 23, 2026 5:42 PM PT",
   "items": [
     {
       "id": "twilio",
@@ -15,11 +15,11 @@
       "dateLabel": "",
       "date": "",
       "status": "Live from Twilio API",
-      "notes": "Balance read live from the Twilio Balance API at Dec 23, 2026 4:41 PM PT. Synced automatically every 30 min on weekdays (9 AM\u20136:30 PM PT).",
+      "notes": "Balance read live from the Twilio Balance API at Dec 23, 2026 5:42 PM PT. Synced automatically every 30 min on weekdays (9 AM\u20136:30 PM PT).",
       "source": "Twilio API Balance.json",
       "verified": true,
-      "checkedAt": "2026-12-23T16:41:55-08:00",
-      "checkedLabel": "Dec 23, 2026 4:41 PM PT"
+      "checkedAt": "2026-12-23T17:42:56-08:00",
+      "checkedLabel": "Dec 23, 2026 5:42 PM PT"
     },
     {
       "id": "gemini",
@@ -27,22 +27,22 @@
       "category": "api",
       "kind": "prepaid",
       "plan": "Tier 1 prepaid \u00b7 project openshit",
-      "amount": 8.23,
+      "amount": 8.51,
       "amountLabel": "Remaining balance",
       "currency": "USD",
       "dateLabel": "Verified",
       "date": "2026-12-23",
-      "status": "Remaining $8.23 \u00b7 $20.00 prepaid added \u00b7 $11.77 used \u00b7 Auto-reload Off",
-      "notes": "Google Cloud Billing (project openshit), checked Dec 23, 2026 4:41 PM PT: prepaid balance remaining $8.23. Top-ups: $5.00 on Dec 18, 2026 + $15.00 on Dec 22, 2026 = $20.00 total prepaid added. Used so far: $11.77 (December month-to-date). Auto-reload is Off; credits expire 1 year after purchase. Synced automatically from Google Cloud Billing every 30 min on weekdays (9 AM\u20136:30 PM PT). Tap Edit to enter a newer balance manually.",
-      "source": "Google Cloud Billing prepaid balance, Dec 23, 2026 4:41 PM PT",
+      "status": "Remaining $8.51 \u00b7 $20.00 prepaid added \u00b7 $11.49 used \u00b7 Auto-reload Off",
+      "notes": "Google Cloud Billing (project openshit), checked Dec 23, 2026 5:42 PM PT: prepaid balance remaining $8.51. Top-ups: $5.00 on Dec 18, 2026 + $15.00 on Dec 22, 2026 = $20.00 total prepaid added. Used so far: $11.49 (December month-to-date). Auto-reload is Off; credits expire 1 year after purchase. Synced automatically from Google Cloud Billing every 30 min on weekdays (9 AM\u20136:30 PM PT). Tap Edit to enter a newer balance manually.",
+      "source": "Google Cloud Billing prepaid balance, Dec 23, 2026 5:42 PM PT",
       "verified": true,
       "needsEdit": false,
-      "dateText": "Wed, Dec 23, 2026 \u00b7 4:41 PM PT",
-      "checkedAt": "2026-12-23T16:41:55-08:00",
-      "checkedLabel": "Dec 23, 2026 4:41 PM PT",
-      "verifiedAt": "2026-12-23T16:41:55-08:00",
+      "dateText": "Wed, Dec 23, 2026 \u00b7 5:42 PM PT",
+      "checkedAt": "2026-12-23T17:42:56-08:00",
+      "checkedLabel": "Dec 23, 2026 5:42 PM PT",
+      "verifiedAt": "2026-12-23T17:42:56-08:00",
       "prepaidAdded": 20.0,
-      "prepaidUsed": 11.77,
+      "prepaidUsed": 11.49,
       "topups": [
         {
           "amount": 5.0,
