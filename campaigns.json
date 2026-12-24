@@ -2,6 +2,19 @@
   "version": 1,
   "campaigns": [
     {
+      "id": "war-lv-stop-at-9-humans-2026-12-23-1703",
+      "name": "War Las Vegas Stop-at-9-Live-Humans Power Dialer — 2026-12-23",
+      "agent": "War",
+      "status": "Pending",
+      "date": "2026-12-23",
+      "targetCalls": 0,
+      "leadsGenerated": 0,
+      "bookingsGenerated": 0,
+      "summary": "War rolling concurrent power dialer on the direct Twilio->Gemini bridge (concurrency 10); keeps dialing eligible uncalled Las Vegas leads until 9 live humans are connected.",
+      "startRowId": 1538,
+      "notes": "Registered Pending at campaign start (startRowId=1538). Each call streams to Call Recordings in real time."
+    },
+    {
       "id": "war-lv-stop-at-10-humans-2026-12-23-1609",
       "name": "War Las Vegas Stop-at-10-Live-Humans Power Dialer — 2026-12-23",
       "agent": "War",
